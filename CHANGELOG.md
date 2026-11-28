@@ -84,7 +84,7 @@
   and publish set up pnpm through Corepack instead of `pnpm/action-setup`, so
   every action in `ci.yml` and `publish.yml` is GitHub's own and pinned to a
   commit; the privacy guard pins `actions/checkout` and `actions/setup-node` to
-  a commit; and every push to `main` publishes a canary.
+  a commit.
 
 ### Fixed
 
