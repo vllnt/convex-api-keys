@@ -2,6 +2,8 @@
 
 Convex component to create, validate, revoke and rotate API keys, stored as SHA-256 hashes, with owner scoping, scopes, expiry, use limits and usage counts.
 
+![API Keys — @vllnt/convex-api-keys](https://raw.githubusercontent.com/vllnt/convex-api-keys/main/.github/assets/thumbnail.png)
+
 ## For coding agents
 
 `node_modules/@vllnt/convex-api-keys/` holds `docs/API.md`, `CHANGELOG.md`,
