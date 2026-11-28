@@ -24,8 +24,8 @@
   and set `revokedAt`. It still returns without error. If your app read
   `status === "revoked"` or `revokedAt` to mean "revoke was called", also treat
   `expired` and `exhausted` as final.
-- Canary releases publish on every push to `main` that touches the package or
-  its shipped docs; a repository variable no longer gates them.
+- Every push to `main` publishes a canary release; a repository variable no
+  longer gates them.
 - `homepage` points to https://oss.vllnt.com/packages/convex-api-keys.
 - Update `@convex-dev/sharded-counter` to `^0.2.4`.
 - The README is organised for coding agents: When to use, Install, Quick
@@ -70,8 +70,12 @@
   present and that `npm pkg fix` would rewrite no field, CI type-checking of
   tests and `example/convex/`, `.spec.mts`/`.spec.cts` blocking in the
   package-contents check, the 7-day dependency release age moved to
-  `pnpm-workspace.yaml` (Renovate matches it), and tests for every documented
-  API behaviour.
+  `pnpm-workspace.yaml`, and tests for every documented API behaviour. There is
+  no update bot: dependency updates are a manual pass under the 7-day rule. CI
+  and publish set up pnpm through Corepack instead of `pnpm/action-setup`, so
+  every action in `ci.yml` and `publish.yml` is GitHub's own and pinned to a
+  commit; the privacy guard pins `actions/checkout` and `actions/setup-node` to
+  a commit; and every push to `main` publishes a canary.
 
 ### Fixed
 
