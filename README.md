@@ -296,7 +296,7 @@ not `ConvexError`s (see
 | `key not found`                                                                               | No key has this `keyId`                                                    | Pass a `keyId` from `create`, `rotate` or `list`                     |
 | `unauthorized: key does not belong to owner`                                                  | `ownerId` differs from the key's owner                                     | Pass the same `ownerId` that created the key                         |
 | `ownerId must not be empty`                                                                   | `create` got `ownerId: ""`                                                 | Derive `ownerId` from your auth layer                                |
-| `ownerId must be <= 256 characters`                                                           | `create` got an `ownerId` longer than 256 characters                       | Map long IDs to a value of at most 256 characters (for example a hash) |
+| `ownerId must be <= 256 characters`                                                           | `create` got an `ownerId` longer than 256 characters                       | Map long IDs to at most 256 characters, for example a hash           |
 | `name must not be empty`                                                                      | `create` or `update` got `name: ""`                                        | Pass a non-empty name                                                |
 | `name must be <= 256 characters`                                                              | `name` is longer than 256 characters                                       | Shorten it                                                           |
 | `Invalid keyPrefix "<prefix>": must match ^[a-zA-Z0-9]+$ (alphanumeric only, no underscores)` | `ApiKeysConfig.prefix` has other characters                                | Use letters and digits only                                          |
@@ -333,7 +333,10 @@ not `ConvexError`s (see
   entry 256 characters; `metadata` 4096 of `JSON.stringify(metadata).length`;
   50 `scopes`; 20 `tags`; `gracePeriodMs` 60 seconds to 30 days. Lengths are
   JavaScript string length (`.length`, in UTF-16 code units), so a character
-  outside the Basic Multilingual Plane, such as most emoji, counts as 2.
+  outside the Basic Multilingual Plane, such as most emoji, counts as 2. If you
+  map a long `ownerId` (for example to a hash), use the mapped value on every
+  call for new keys; keys already stored under the raw id stay under it, so
+  keep passing the raw id for them.
 - Key format: `{prefix}_{secret|pub}_{env}_{8 chars}_{64 chars}`. Keys are
   generated with a hex secret, but parsing checks only the secret's length: a
   64-character secret that is not hex returns `not_found`. `prefix` and `env` cannot

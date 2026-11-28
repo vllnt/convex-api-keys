@@ -22,7 +22,9 @@
   `ownerId` and scope strings to at most 256 characters before calling
   `create` or `update`. Keys stored earlier with longer values keep working;
   `rotate` copies them to the new key unchanged, and an `update` that passes
-  `scopes` must meet the limit.
+  `scopes` must meet the limit. If you map a long `ownerId` (for example to a
+  hash), use the mapped value on every call for new keys; keys already stored
+  under the raw id stay under it, so keep passing the raw id for them.
 - **Breaking: `engines.node` is now `>=20`**, matching the lowest supported
   `convex` (1.45.0, which declares `node >=20.0.0`). Node 18 users must
   upgrade.
