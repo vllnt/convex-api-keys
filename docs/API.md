@@ -42,9 +42,9 @@ key once — only the hash is stored.
 | Param       | Type                        | Required | Description                                                   |
 | ----------- | --------------------------- | -------- | ------------------------------------------------------------- |
 | `name`      | `string`                    | yes      | Display name (max 256 chars)                                  |
-| `ownerId`   | `string`                    | yes      | Tenant/org/user ID                                            |
+| `ownerId`   | `string`                    | yes      | Tenant/org/user ID (max 256 chars)                            |
 | `type`      | `"secret" \| "publishable"` | no       | Key type (default from config)                                |
-| `scopes`    | `string[]`                  | no       | Permission scopes (max 50)                                    |
+| `scopes`    | `string[]`                  | no       | Permission scopes (max 50, each max 256 chars)                |
 | `tags`      | `string[]`                  | no       | Filterable tags (max 20)                                      |
 | `env`       | `string`                    | no       | Environment (default: `"live"`, must match `^[a-zA-Z0-9-]+$`) |
 | `metadata`  | `Record<string, unknown>`   | no       | Arbitrary JSON; `JSON.stringify(metadata).length` max 4096 (JavaScript string length, UTF-16 code units) |
@@ -228,10 +228,10 @@ Status rules:
 | ------------------- | -------------------------------------------------------------------------------- |
 | `keyPrefix`         | `^[a-zA-Z0-9]+$` (no underscores), max 256 characters                            |
 | `env`               | `^[a-zA-Z0-9-]+$` (no underscores — would break key parsing), max 256 characters |
-| `ownerId` (create)  | must not be empty (`ownerId must not be empty`); no length limit                 |
+| `ownerId` (create)  | must not be empty (`ownerId must not be empty`), max 256 characters              |
 | `name`              | must not be empty, max 256 characters                                            |
 | `metadata`          | `JSON.stringify(metadata).length` max 4096: JavaScript string length, in UTF-16 code units (the error says `bytes`) |
-| `scopes`            | max 50 entries; no length limit per entry                                        |
+| `scopes`            | max 50 entries, each max 256 characters (create and update)                      |
 | `tags`              | max 20 entries, each matching `^[a-zA-Z0-9][a-zA-Z0-9-]*$`; no length limit      |
 | `gracePeriodMs`     | min 60,000 (60s), max 2,592,000,000 (30 days); NaN rejected                      |
 | `tag` (revokeByTag) | same pattern as `tags`; empty is rejected (`Invalid tag`)                        |
@@ -241,6 +241,12 @@ Status rules:
 | `limit` (queries)   | positive integer (`limit must be a positive integer`)                            |
 | `cleanupIntervalMs` | finite number > 0                                                                |
 | `defaultExpiryMs`   | finite number > 0                                                                |
+
+Character limits count JavaScript string length (`.length`, in UTF-16 code
+units), as for `name`, `env` and `keyPrefix`. Keys stored before 0.4.0 with an
+`ownerId` or a scope over 256 characters keep working: only `create`, and
+`update` when it is passed `scopes`, check these lengths. `rotate()` copies the
+old key's `ownerId` and `scopes` to the new key unchanged.
 
 ## Key Format
 

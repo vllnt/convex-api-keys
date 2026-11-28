@@ -296,6 +296,7 @@ not `ConvexError`s (see
 | `key not found`                                                                               | No key has this `keyId`                                                    | Pass a `keyId` from `create`, `rotate` or `list`                     |
 | `unauthorized: key does not belong to owner`                                                  | `ownerId` differs from the key's owner                                     | Pass the same `ownerId` that created the key                         |
 | `ownerId must not be empty`                                                                   | `create` got `ownerId: ""`                                                 | Derive `ownerId` from your auth layer                                |
+| `ownerId must be <= 256 characters`                                                           | `create` got an `ownerId` longer than 256 characters                       | Map long IDs to at most 256 characters, for example a hash           |
 | `name must not be empty`                                                                      | `create` or `update` got `name: ""`                                        | Pass a non-empty name                                                |
 | `name must be <= 256 characters`                                                              | `name` is longer than 256 characters                                       | Shorten it                                                           |
 | `Invalid keyPrefix "<prefix>": must match ^[a-zA-Z0-9]+$ (alphanumeric only, no underscores)` | `ApiKeysConfig.prefix` has other characters                                | Use letters and digits only                                          |
@@ -305,6 +306,7 @@ not `ConvexError`s (see
 | `Invalid tag "<tag>": must be alphanumeric with hyphens, starting with alphanumeric`          | A tag (or `revokeByTag`'s `tag`) is empty or has other characters          | Use letters, digits and `-`, starting with a letter or digit         |
 | `tags must have <= 20 entries (got <n>)`                                                      | More than 20 tags                                                          | Pass at most 20                                                      |
 | `scopes must have <= 50 entries (got <n>)`                                                    | More than 50 scopes                                                        | Pass at most 50                                                      |
+| `each scope must be <= 256 characters`                                                        | A `create` or `update` scope is longer than 256 characters                 | Shorten each scope to at most 256 characters                         |
 | `metadata must be <= 4096 bytes (got <n>)`                                                    | `JSON.stringify(metadata).length` is over 4096 (JavaScript string length, in UTF-16 code units; the message says bytes) | Store less, or keep a reference to your own table                    |
 | `expiresAt must be in the future (finite timestamp)`                                          | `expiresAt` is in the past, `NaN` or `Infinity`                            | Pass a future `Date.now()`-style timestamp in ms                     |
 | `remaining must be > 0 (finite integer)`                                                      | `remaining` is 0, negative, fractional, `NaN` or `Infinity`                | Pass a positive integer, or leave it out for unlimited use           |
@@ -327,9 +329,14 @@ not `ConvexError`s (see
   is stored; a lost key cannot be recovered.
 - Defaults: `prefix` `"vk"`, `type` `"secret"`, `env` `"live"`, `gracePeriodMs`
   1 hour, `limit` 100.
-- Limits: `name`, `prefix` and `env` 256 characters; `metadata` 4096 of
-  `JSON.stringify(metadata).length` (JavaScript string length, in UTF-16 code
-  units); 50 `scopes`; 20 `tags`; `gracePeriodMs` 60 seconds to 30 days.
+- Limits: `name`, `prefix`, `env`, `ownerId` (on `create`) and each `scopes`
+  entry 256 characters; `metadata` 4096 of `JSON.stringify(metadata).length`;
+  50 `scopes`; 20 `tags`; `gracePeriodMs` 60 seconds to 30 days. Lengths are
+  JavaScript string length (`.length`, in UTF-16 code units), so a character
+  outside the Basic Multilingual Plane, such as most emoji, counts as 2. If you
+  map a long `ownerId` (for example to a hash), use the mapped value on every
+  call for new keys; keys already stored under the raw id stay under it, so
+  keep passing the raw id for them.
 - Key format: `{prefix}_{secret|pub}_{env}_{8 chars}_{64 chars}`. Keys are
   generated with a hex secret, but parsing checks only the secret's length: a
   64-character secret that is not hex returns `not_found`. `prefix` and `env` cannot
@@ -365,8 +372,13 @@ not `ConvexError`s (see
 - Read limits: `revokeByTag` reads every `active`, `rotating` and `disabled` key
   of the owner, and `listByTag` reads the owner's keys until it finds `limit`
   matches. An owner with very many keys can hit Convex transaction read limits.
-- There is no length limit on each `scopes` entry, each `tags` entry (beyond
-  the tag pattern) or `ownerId`.
+- There is no length limit on each `tags` entry (beyond the tag pattern).
+- Keys stored before 0.4.0 may have an `ownerId` or a scope longer than 256
+  characters. They keep working: `validate`, `matchStatus`, `list`,
+  `listByTag`, `getUsage`, `revoke`, `revokeByTag`, `disable`, `enable` and
+  `update` without `scopes` do not check these lengths. `rotate` copies the
+  long `ownerId` and scopes to the new key unchanged. `update` with `scopes`
+  checks the whole new list, so it must leave out or shorten any long scope.
 - The component has no rate limiting and does not enforce scopes: `validate`
   returns `scopes`, and your code decides.
 - `ownerId` is an opaque string you pass in. The component checks that it
