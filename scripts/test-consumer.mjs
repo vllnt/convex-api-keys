@@ -173,6 +173,9 @@ try {
     name: "consumer",
     private: true,
     type: "module",
+    // With Corepack active, a project without this field gets the newest pnpm,
+    // which can be younger than the 7-day release age; use the repo's pnpm.
+    packageManager: pkg.packageManager,
     dependencies: { [pkg.name]: `file:./${tarball}`, convex: pin("convex") },
     devDependencies: {
       "convex-test": pin("convex-test"),
