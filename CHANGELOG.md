@@ -14,6 +14,15 @@
 
 ### Changed
 
+- **Breaking: `create` rejects an `ownerId` over 256 characters
+  (`ownerId must be <= 256 characters`), and `create` and `update` reject any
+  `scopes` entry over 256 characters (`each scope must be <= 256 characters`).**
+  Before, only the number of scopes (50) was capped. Length is JavaScript
+  string `.length` (UTF-16 code units), as for `name`. Validate, shorten or map
+  `ownerId` and scope strings to at most 256 characters before calling
+  `create` or `update`. Keys stored earlier with longer values keep working;
+  `rotate` copies them to the new key unchanged, and an `update` that passes
+  `scopes` must meet the limit.
 - **Breaking: `engines.node` is now `>=20`**, matching the lowest supported
   `convex` (1.45.0, which declares `node >=20.0.0`). Node 18 users must
   upgrade.
@@ -56,7 +65,7 @@
 - They document read limits: `revokeByTag` reads every active, rotating and
   disabled key of the owner and `listByTag` scans until it finds `limit`
   matches, so an owner with very many keys can hit Convex read limits; and
-  that `scopes` entries, `tags` entries and `ownerId` have no length limit.
+  that `tags` entries have no length limit.
 - The README Testing section says `vite` must be a direct devDependency under
   pnpm for `/// <reference types="vite/client" />`; `tsc` fails with `TS2688`
   otherwise.

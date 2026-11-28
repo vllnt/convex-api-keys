@@ -673,3 +673,189 @@ describe("documented API behaviour", () => {
     }
   });
 });
+
+// ─── ownerId and scope length caps ──────────────────────────────
+
+describe("ownerId and scope length caps", () => {
+  const AT_LIMIT = "a".repeat(256);
+  const OVER_LIMIT = "a".repeat(257);
+  const OWNER_MESSAGE = "ownerId must be <= 256 characters";
+  const SCOPE_MESSAGE = "each scope must be <= 256 characters";
+
+  function setup() {
+    const t = convexTest(schema, modules);
+    shardedCounterTest.register(t, "shardedCounter");
+    return t;
+  }
+
+  test("create accepts an ownerId of exactly 256 characters and rejects 257", async () => {
+    const t = setup();
+    const created = await t.mutation(api.mutations.create, { name: "k", ownerId: AT_LIMIT });
+    expect((await t.run((ctx) => ctx.db.get(created.keyId)))?.ownerId).toBe(AT_LIMIT);
+    await expect(t.mutation(api.mutations.create, { name: "k", ownerId: OVER_LIMIT })).rejects.toThrow(
+      OWNER_MESSAGE,
+    );
+  });
+
+  test("create accepts a scope of exactly 256 characters and rejects 257", async () => {
+    const t = setup();
+    const created = await t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: [AT_LIMIT] });
+    expect((await t.run((ctx) => ctx.db.get(created.keyId)))?.scopes).toEqual([AT_LIMIT]);
+    await expect(
+      t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: ["read", OVER_LIMIT] }),
+    ).rejects.toThrow(SCOPE_MESSAGE);
+  });
+
+  test("create applies the count cap and the length cap together", async () => {
+    const t = setup();
+    const others = Array.from({ length: 49 }, (_, i) => `scope${String(i)}`);
+    const created = await t.mutation(api.mutations.create, {
+      name: "k",
+      ownerId: OWNER,
+      scopes: [...others, AT_LIMIT],
+    });
+    expect((await t.run((ctx) => ctx.db.get(created.keyId)))?.scopes).toHaveLength(50);
+    await expect(
+      t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: [...others, OVER_LIMIT] }),
+    ).rejects.toThrow(SCOPE_MESSAGE);
+    await expect(
+      t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: [...others, AT_LIMIT, "extra"] }),
+    ).rejects.toThrow("scopes must have <= 50 entries (got 51)");
+  });
+
+  test("update accepts a scope of exactly 256 characters and rejects 257", async () => {
+    const t = setup();
+    const created = await t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: ["read"] });
+    const owned = { keyId: created.keyId, ownerId: OWNER };
+    await t.mutation(api.mutations.update, { ...owned, scopes: [AT_LIMIT] });
+    expect((await t.run((ctx) => ctx.db.get(created.keyId)))?.scopes).toEqual([AT_LIMIT]);
+    await expect(t.mutation(api.mutations.update, { ...owned, scopes: [OVER_LIMIT] })).rejects.toThrow(
+      SCOPE_MESSAGE,
+    );
+    expect((await t.run((ctx) => ctx.db.get(created.keyId)))?.scopes).toEqual([AT_LIMIT]);
+  });
+
+  test("the limit counts JavaScript string length (UTF-16 code units)", async () => {
+    const t = setup();
+    const emoji = "\u{1F600}";
+    expect(emoji).toHaveLength(2);
+    const fits = emoji.repeat(128);
+    const tooLong = emoji.repeat(129);
+    expect(fits).toHaveLength(256);
+    expect(tooLong).toHaveLength(258);
+
+    const created = await t.mutation(api.mutations.create, { name: "k", ownerId: fits, scopes: [fits] });
+    expect(await t.run((ctx) => ctx.db.get(created.keyId))).toMatchObject({ ownerId: fits, scopes: [fits] });
+    await expect(t.mutation(api.mutations.create, { name: "k", ownerId: tooLong })).rejects.toThrow(OWNER_MESSAGE);
+    await expect(
+      t.mutation(api.mutations.create, { name: "k", ownerId: OWNER, scopes: [tooLong] }),
+    ).rejects.toThrow(SCOPE_MESSAGE);
+    await expect(
+      t.mutation(api.mutations.update, { keyId: created.keyId, ownerId: fits, scopes: [tooLong] }),
+    ).rejects.toThrow(SCOPE_MESSAGE);
+  });
+
+  describe("rows stored before the cap", () => {
+    const LONG_OWNER = "o".repeat(300);
+    const LONG_SCOPE = "s".repeat(300);
+
+    // Same fields a real `create` writes, with values the cap now rejects.
+    async function legacyRow() {
+      const t = setup();
+      const lookupPrefix = "abcdef12";
+      const key = ["vk", "secret", "live", lookupPrefix, "e".repeat(64)].join("_");
+      const keyId = await t.run(async (ctx) =>
+        ctx.db.insert("apiKeys", {
+          hash: await sha256Hex(key),
+          lookupPrefix,
+          keyPrefix: "vk",
+          type: "secret",
+          env: "live",
+          ownerId: LONG_OWNER,
+          name: "legacy",
+          scopes: ["read", LONG_SCOPE],
+          tags: ["legacy"],
+          status: "active",
+          metadata: undefined,
+          remaining: undefined,
+          expiresAt: undefined,
+        }),
+      );
+      const owned = { keyId, ownerId: LONG_OWNER };
+      const row = (id = keyId) => t.run((ctx) => ctx.db.get(id));
+      return { t, key, keyId, owned, row };
+    }
+
+    test("validate, matchStatus, list, listByTag and getUsage keep working", async () => {
+      const { t, key, keyId, owned } = await legacyRow();
+      expect(await t.mutation(api.mutations.validate, { key })).toMatchObject({
+        valid: true,
+        keyId,
+        ownerId: LONG_OWNER,
+        scopes: ["read", LONG_SCOPE],
+      });
+      expect(await t.query(api.queries.matchStatus, { key })).toBe("active");
+      const listed = await t.query(api.queries.list, { ownerId: LONG_OWNER });
+      expect(listed.map((item) => [item.keyId, item.scopes])).toEqual([[keyId, ["read", LONG_SCOPE]]]);
+      const tagged = await t.query(api.queries.listByTag, { ownerId: LONG_OWNER, tag: "legacy" });
+      expect(tagged.map((item) => item.keyId)).toEqual([keyId]);
+      expect(await t.query(api.queries.getUsage, owned)).toEqual({ total: 1 });
+      expect(await t.mutation(api.mutations.revokeByTag, { ownerId: LONG_OWNER, tag: "legacy" })).toEqual({
+        revokedCount: 1,
+      });
+    });
+
+    test("update without scopes, disable, enable and revoke keep working", async () => {
+      const { t, key, owned, row } = await legacyRow();
+      await t.mutation(api.mutations.update, { ...owned, name: "renamed", tags: ["kept"], metadata: { a: 1 } });
+      expect(await row()).toMatchObject({
+        name: "renamed",
+        tags: ["kept"],
+        metadata: { a: 1 },
+        ownerId: LONG_OWNER,
+        scopes: ["read", LONG_SCOPE],
+      });
+      await t.mutation(api.mutations.disable, owned);
+      expect(await t.query(api.queries.matchStatus, { key })).toBe("disabled");
+      await t.mutation(api.mutations.enable, owned);
+      expect(await t.query(api.queries.matchStatus, { key })).toBe("active");
+      await t.mutation(api.mutations.revoke, owned);
+      expect(await t.query(api.queries.matchStatus, { key })).toBe("revoked");
+    });
+
+    test("update with scopes accepts a valid new list and rejects an over-long entry", async () => {
+      const { t, owned, row } = await legacyRow();
+      await expect(t.mutation(api.mutations.update, { ...owned, scopes: ["read", LONG_SCOPE] })).rejects.toThrow(
+        SCOPE_MESSAGE,
+      );
+      expect((await row())?.scopes).toEqual(["read", LONG_SCOPE]);
+      await t.mutation(api.mutations.update, { ...owned, scopes: ["read", AT_LIMIT] });
+      expect(await row()).toMatchObject({ ownerId: LONG_OWNER, scopes: ["read", AT_LIMIT] });
+    });
+
+    test("rotate copies the over-long ownerId and scopes to the new key unchanged", async () => {
+      const { t, key, keyId, owned, row } = await legacyRow();
+      const rotated = await t.mutation(api.mutations.rotate, owned);
+      expect((await row())?.status).toBe("rotating");
+      expect(await row(rotated.newKeyId)).toMatchObject({
+        status: "active",
+        rotatedFromId: keyId,
+        ownerId: LONG_OWNER,
+        scopes: ["read", LONG_SCOPE],
+      });
+      expect(await t.mutation(api.mutations.validate, { key })).toMatchObject({ valid: true, keyId });
+      expect(await t.mutation(api.mutations.validate, { key: rotated.newKey })).toMatchObject({
+        valid: true,
+        keyId: rotated.newKeyId,
+        ownerId: LONG_OWNER,
+        scopes: ["read", LONG_SCOPE],
+      });
+      // The copied over-long scope blocks only an update that passes it again.
+      const newOwned = { keyId: rotated.newKeyId, ownerId: LONG_OWNER };
+      await t.mutation(api.mutations.update, { ...newOwned, name: "rotated" });
+      await expect(
+        t.mutation(api.mutations.update, { ...newOwned, scopes: ["read", LONG_SCOPE] }),
+      ).rejects.toThrow(SCOPE_MESSAGE);
+    });
+  });
+});
