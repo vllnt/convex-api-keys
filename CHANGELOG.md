@@ -10,6 +10,9 @@
   `TypeError`).
 - `list` with `env: ""` returns no keys; before, it ignored the filter and
   returned keys of every env.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
+  red on an invalid private-pattern secret line.
 
 ### Deprecated
 
