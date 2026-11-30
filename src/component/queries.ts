@@ -77,7 +77,7 @@ export const list = query({
     validateLimit(limit);
     const pageSize = limit ?? DEFAULT_PAGE_SIZE;
     let keysQuery;
-    if (env) {
+    if (env !== undefined) {
       keysQuery = ctx.db
         .query("apiKeys")
         .withIndex("by_owner_env", (q) => {

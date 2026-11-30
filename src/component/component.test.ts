@@ -568,6 +568,13 @@ describe("documented API behaviour", () => {
       expect(await t.query(api.queries.list, { ownerId: OWNER })).toHaveLength(100);
       expect(await t.query(api.queries.listByTag, { ownerId: OWNER, tag: "bulk" })).toHaveLength(100);
     });
+
+    test("list with env \"\" returns no keys, not keys of every env", async () => {
+      const { t, create } = setup();
+      await create({ env: "live" });
+      await create({ env: "test" });
+      expect(await t.query(api.queries.list, { ownerId: OWNER, env: "" })).toEqual([]);
+    });
   });
 
   describe("update", () => {
@@ -645,6 +652,23 @@ describe("documented API behaviour", () => {
     } else {
       await expect(created).rejects.toThrow("metadata must be <= 4096 bytes (got 4097)");
     }
+  });
+
+  test("metadata bytes count their byteLength toward the 4096 limit", async () => {
+    const { t, create, owned } = setup();
+    const created = await create({ metadata: { blob: new ArrayBuffer(16) } });
+    const tooBig = { blob: new ArrayBuffer(200_000) };
+    await expect(create({ metadata: tooBig })).rejects.toThrow("metadata must be <= 4096 bytes (got 200011)");
+    await expect(t.mutation(api.mutations.update, { ...owned(created.keyId), metadata: tooBig })).rejects.toThrow(
+      "metadata must be <= 4096 bytes (got 200011)",
+    );
+  });
+
+  test("bigint metadata is measured as its decimal string instead of throwing", async () => {
+    const { t, create, owned } = setup();
+    const created = await create({ metadata: { n: 1n } });
+    await t.mutation(api.mutations.update, { ...owned(created.keyId), metadata: { n: 2n } });
+    await expect(create({ metadata: { n: Array.from({ length: 200 }, () => 2n ** 62n) } })).rejects.toThrow("metadata must be <= 4096 bytes");
   });
 
   test("configure patches the single config row and create still sets no expiresAt", async () => {
