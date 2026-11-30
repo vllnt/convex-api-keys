@@ -1,18 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.1] - 2026-11-30
 
 ### Fixed
 
 - The 4096 `metadata` limit now counts an `ArrayBuffer` by its byte length
   (before, it counted as 2 characters, so large binary metadata got through) and
   a `bigint` by its decimal digits (before, `create` and `update` threw a raw
-  `TypeError`).
+  `TypeError`). Binary metadata that passed on 0.4.0 can now be rejected with
+  `metadata must be <= 4096 bytes (got <n>)`.
 - `list` with `env: ""` returns no keys; before, it ignored the filter and
   returned keys of every env.
-- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
-  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
-  red on an invalid private-pattern secret line.
+
+### Changed
+
+- Internal: privacy check gives the same result on macOS as on Linux
+  (unsupported pattern forms are refused instead of silently missing); scripts
+  run on macOS bash 3.2; CI fails red on an invalid private-pattern secret line.
 
 ### Deprecated
 
