@@ -471,6 +471,7 @@ export const enable = mutation({
 });
 
 export const configure = mutation({
+  // Both values are stored but not applied yet (issue #35 tracks an expired-key sweep).
   args: {
     cleanupIntervalMs: v.optional(v.number()),
     defaultExpiryMs: v.optional(v.number()),
