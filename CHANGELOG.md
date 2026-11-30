@@ -9,8 +9,10 @@
   a `bigint` by its decimal digits (before, `create` and `update` threw a raw
   `TypeError`). Binary metadata that passed on 0.4.0 can now be rejected with
   `metadata must be <= 4096 bytes (got <n>)`.
-- `list` with `env: ""` returns no keys; before, it ignored the filter and
-  returned keys of every env.
+- `list` with `env: ""` filters by the empty env; before, it ignored the filter
+  and returned keys of every env. It returns no keys unless the owner has keys
+  created with an empty `env` on 0.1.0, which did not validate `env`; it
+  returns those.
 
 ### Changed
 
