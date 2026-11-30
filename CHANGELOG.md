@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- The 4096 `metadata` limit now counts an `ArrayBuffer` by its byte length
+  (before, it counted as 2 characters, so large binary metadata got through) and
+  a `bigint` by its decimal digits (before, `create` and `update` threw a raw
+  `TypeError`).
+- `list` with `env: ""` returns no keys; before, it ignored the filter and
+  returned keys of every env.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

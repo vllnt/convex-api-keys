@@ -58,6 +58,24 @@ export function validateEnv(env: string): void {
   }
 }
 
+/**
+ * `JSON.stringify(metadata).length`, except that Convex values JSON cannot
+ * hold are counted too: an ArrayBuffer adds its byteLength (JSON would write
+ * `{}`) and a bigint counts as its decimal string (JSON would throw).
+ */
+function metadataSize(metadata: unknown): number {
+  let bytes = 0;
+  const json = JSON.stringify(metadata, (_key, value: unknown) => {
+    if (typeof value === "bigint") return value.toString();
+    if (value instanceof ArrayBuffer) {
+      bytes += value.byteLength;
+      return "";
+    }
+    return value;
+  });
+  return json.length + bytes;
+}
+
 export function validateSizeLimits(args: {
   metadata?: unknown;
   scopes?: string[];
@@ -65,7 +83,7 @@ export function validateSizeLimits(args: {
   name?: string;
 }): void {
   if (args.metadata !== undefined) {
-    const size = JSON.stringify(args.metadata).length;
+    const size = metadataSize(args.metadata);
     if (size > MAX_METADATA_SIZE) {
       throw new Error(`metadata must be <= ${MAX_METADATA_SIZE} bytes (got ${size})`);
     }
