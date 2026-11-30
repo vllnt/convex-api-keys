@@ -114,8 +114,9 @@ a `limit` returns change; repeating the call returns the same keys only while
 no key is created, rotated or changes status, or (for `listByTag`) has its
 tags changed.
 
-An `env` of `""` matches no key (no key can have an empty `env`), so it
-returns `[]`; leave `env` out to list every env.
+An `env` of `""` matches only keys stored with an empty `env`: 0.2.0 and later
+reject one at `create`, but 0.1.0 stored it as given, so it returns `[]` unless
+the owner has such 0.1.0 keys. Leave `env` out to list every env.
 
 **Returns:** `KeyMetadata[]` —
 `{ keyId, name, lookupPrefix, type, env, scopes, tags, status, metadata?, remaining?, expiresAt?, createdAt, lastUsedAt? }`
