@@ -107,7 +107,7 @@ Full reference: [docs/API.md](./docs/API.md).
 | [`list(ctx, { ownerId, env?, status?, limit? })`](./docs/API.md#listctx--ownerid-env-status-limit-)         | method                                        | Query: up to `limit` (default 100) keys, no cursor                      |
 | [`listByTag(ctx, { ownerId, tag, limit? })`](./docs/API.md#listbytagctx--ownerid-tag-limit-)                | method                                        | Query: up to `limit` (default 100) keys with a tag, no cursor           |
 | [`getUsage(ctx, { keyId, ownerId })`](./docs/API.md#getusagectx--keyid-ownerid-)                            | method                                        | Query: `{ total, remaining? }`                                          |
-| [`configure(ctx, { ... })`](./docs/API.md#configurectx--cleanupintervalms-defaultexpiryms-)                 | method                                        | Mutation: store config values (currently unused)                        |
+| [`configure(ctx, { ... })`](./docs/API.md#configurectx--cleanupintervalms-defaultexpiryms-)                 | method                                        | Mutation: store config values (stored but not applied yet)              |
 | [`ApiKeysConfig`](./docs/API.md#types)                                                                      | `@vllnt/convex-api-keys`                      | Type: `{ prefix?, defaultType? }`                                       |
 | [`CreateKeyOptions`](./docs/API.md#types)                                                                   | `@vllnt/convex-api-keys`                      | Type: options of `create`                                               |
 | [`CreateKeyResult`](./docs/API.md#types)                                                                    | `@vllnt/convex-api-keys`                      | Type: `{ keyId, key }`                                                  |
@@ -351,9 +351,10 @@ not `ConvexError`s (see
   action, not a query.
 - Does nothing, without an error: `revoke` on a `revoked`, `expired` or
   `exhausted` key; `disable` on a `disabled` key; `enable` on an `active` key.
-- `configure` only stores `cleanupIntervalMs` and `defaultExpiryMs`. No cleanup
-  job runs and `create` does not apply `defaultExpiryMs`; pass `expiresAt`
-  instead.
+- `configure` stores `cleanupIntervalMs` and `defaultExpiryMs` but does not
+  apply them yet (both are marked `@deprecated` in the types until they are). No
+  cleanup job runs (issue #35 tracks an expired-key sweep) and `create` does not
+  apply `defaultExpiryMs`; pass `expiresAt` instead.
 - `list` and `listByTag` return at most `limit` keys and have no cursor.
   Results come in index order: `(ownerId, status)` (with `env`:
   `(ownerId, env, status)`), statuses sorted as strings (`active`, `disabled`,

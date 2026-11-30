@@ -11,6 +11,13 @@
 - `list` with `env: ""` returns no keys; before, it ignored the filter and
   returned keys of every env.
 
+### Deprecated
+
+- `configure`'s `cleanupIntervalMs` and `defaultExpiryMs` are marked
+  `@deprecated` in the types: they are stored but not applied yet (no cleanup
+  job runs, and `create` sets no default expiry). Behavior is unchanged; issue
+  #35 tracks a real expired-key sweep.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

@@ -169,9 +169,10 @@ set.
 ### configure(ctx, { cleanupIntervalMs?, defaultExpiryMs? })
 
 Store runtime configuration. Admin-only surface — no ownerId scoping. Values
-must be finite and > 0. In this version the values are only stored: no cleanup
-job runs and `create()` does not apply `defaultExpiryMs`; pass `expiresAt` to
-`create()` to set an expiry.
+must be finite and > 0. Both options are stored but not applied yet, and are
+marked `@deprecated` in the types until they are: no cleanup job runs (issue #35
+tracks an expired-key sweep) and `create()` does not apply `defaultExpiryMs`;
+pass `expiresAt` to `create()` to set an expiry.
 
 ## Component functions
 

@@ -247,11 +247,23 @@ export class ApiKeys {
 
   /**
    * Store `cleanupIntervalMs` and `defaultExpiryMs`. Not scoped by owner, so
-   * gate it in your own code. The values are stored but not used yet.
+   * gate it in your own code. Both are stored but not applied yet (see each
+   * option).
    */
   async configure(
     ctx: RunMutationCtx,
-    args: { cleanupIntervalMs?: number; defaultExpiryMs?: number },
+    args: {
+      /**
+       * @deprecated Stored but not applied yet: no cleanup job runs. Issue #35
+       * tracks a real expired-key sweep.
+       */
+      cleanupIntervalMs?: number;
+      /**
+       * @deprecated Stored but not applied yet: `create` does not set an expiry
+       * from it; pass `expiresAt` to `create` instead.
+       */
+      defaultExpiryMs?: number;
+    },
   ): Promise<void> {
     await ctx.runMutation(this.component.mutations.configure, args);
   }
