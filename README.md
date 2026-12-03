@@ -307,7 +307,7 @@ not `ConvexError`s (see
 | `tags must have <= 20 entries (got <n>)`                                                      | More than 20 tags                                                          | Pass at most 20                                                      |
 | `scopes must have <= 50 entries (got <n>)`                                                    | More than 50 scopes                                                        | Pass at most 50                                                      |
 | `each scope must be <= 256 characters`                                                        | A `create` or `update` scope is longer than 256 characters                 | Shorten each scope to at most 256 characters                         |
-| `metadata must be <= 4096 bytes (got <n>)`                                                    | `JSON.stringify(metadata).length` is over 4096 (JavaScript string length, in UTF-16 code units; the message says bytes); an `ArrayBuffer` adds its byte length and a `bigint` counts as its decimal digits | Store less, or keep a reference to your own table                    |
+| `metadata must be <= 4096 bytes (got <n>)`                                                    | `JSON.stringify(metadata).length` is over 4096 (JavaScript string length, in UTF-16 code units; the message says bytes); an `ArrayBuffer` adds its byte length and a `bigint` counts as its decimal string with its two quotes (`{ n: 1n }` measures 9) | Store less, or keep a reference to your own table                    |
 | `expiresAt must be in the future (finite timestamp)`                                          | `expiresAt` is in the past, `NaN` or `Infinity`                            | Pass a future `Date.now()`-style timestamp in ms                     |
 | `remaining must be > 0 (finite integer)`                                                      | `remaining` is 0, negative, fractional, `NaN` or `Infinity`                | Pass a positive integer, or leave it out for unlimited use           |
 | `limit must be a positive integer`                                                            | `list` / `listByTag` got `limit` ≤ 0, fractional, `NaN` or `Infinity`    | Pass a positive integer, or leave it out (default 100)               |
@@ -331,8 +331,9 @@ not `ConvexError`s (see
   1 hour, `limit` 100.
 - Limits: `name`, `prefix`, `env`, `ownerId` (on `create`) and each `scopes`
   entry 256 characters; `metadata` 4096 of `JSON.stringify(metadata).length`
-  (an `ArrayBuffer` adds its byte length, a `bigint` counts as its digits);
-  50 `scopes`; 20 `tags`; `gracePeriodMs` 60 seconds to 30 days. Lengths are
+  (an `ArrayBuffer` adds its byte length, a `bigint` counts as its quoted
+  decimal string); 50 `scopes`; 20 `tags`; `gracePeriodMs` 60 seconds to 30
+  days. Lengths are
   JavaScript string length (`.length`, in UTF-16 code units), so a character
   outside the Basic Multilingual Plane, such as most emoji, counts as 2. If you
   map a long `ownerId` (for example to a hash), use the mapped value on every

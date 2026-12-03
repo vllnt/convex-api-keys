@@ -6,7 +6,7 @@
 
 - The 4096 `metadata` limit now counts an `ArrayBuffer` by its byte length
   (before, it counted as 2 characters, so large binary metadata got through) and
-  a `bigint` by its decimal digits (before, `create` and `update` threw a raw
+  a `bigint` by its quoted decimal string (before, `create` and `update` threw a raw
   `TypeError`). Binary metadata that passed on 0.4.0 can now be rejected with
   `metadata must be <= 4096 bytes (got <n>)`.
 - `list` with `env: ""` filters by the empty env; before, it ignored the filter
