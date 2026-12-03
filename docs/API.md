@@ -47,7 +47,7 @@ key once — only the hash is stored.
 | `scopes`    | `string[]`                  | no       | Permission scopes (max 50, each max 256 chars)                |
 | `tags`      | `string[]`                  | no       | Filterable tags (max 20)                                      |
 | `env`       | `string`                    | no       | Environment (default: `"live"`, must match `^[a-zA-Z0-9-]+$`) |
-| `metadata`  | `Record<string, unknown>`   | no       | Arbitrary JSON; `JSON.stringify(metadata).length` max 4096 (JavaScript string length, UTF-16 code units; an `ArrayBuffer` adds its byte length, a `bigint` counts as its digits) |
+| `metadata`  | `Record<string, unknown>`   | no       | Arbitrary JSON; `JSON.stringify(metadata).length` max 4096 (JavaScript string length, UTF-16 code units; an `ArrayBuffer` adds its byte length, a `bigint` counts as its quoted decimal string) |
 | `remaining` | `number`                    | no       | Finite-use counter                                            |
 | `expiresAt` | `number`                    | no       | Expiry timestamp (ms)                                         |
 
@@ -235,7 +235,7 @@ Status rules:
 | `env`               | `^[a-zA-Z0-9-]+$` (no underscores — would break key parsing), max 256 characters |
 | `ownerId` (create)  | must not be empty (`ownerId must not be empty`), max 256 characters              |
 | `name`              | must not be empty, max 256 characters                                            |
-| `metadata`          | `JSON.stringify(metadata).length` max 4096: JavaScript string length, in UTF-16 code units (the error says `bytes`); an `ArrayBuffer` adds its byte length and a `bigint` counts as its decimal digits |
+| `metadata`          | `JSON.stringify(metadata).length` max 4096: JavaScript string length, in UTF-16 code units (the error says `bytes`); an `ArrayBuffer` adds its byte length and a `bigint` counts as its decimal string with its two quotes (`{ n: 1n }` measures 9) |
 | `scopes`            | max 50 entries, each max 256 characters (create and update)                      |
 | `tags`              | max 20 entries, each matching `^[a-zA-Z0-9][a-zA-Z0-9-]*$`; no length limit      |
 | `gracePeriodMs`     | min 60,000 (60s), max 2,592,000,000 (30 days); NaN rejected                      |
