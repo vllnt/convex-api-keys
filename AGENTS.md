@@ -40,7 +40,7 @@ src/
 └── component/
     ├── mutations.ts        # all mutations (create, validate, revoke, revokeByTag, rotate, update, disable, enable, configure)
     ├── queries.ts          # all queries (matchStatus, list, listByTag, getUsage)
-    ├── lookup.ts           # findKey: shared key-string → row match for validate/matchStatus
+    ├── lookup.ts           # findKey (key-string → row match) and requireOwnedKey (id + owner check)
     ├── validators.ts       # shared validators (jsonValue alias for v.any())
     ├── schema.ts           # sandboxed tables (apiKeys, config)
     └── convex.config.ts    # defineComponent("apiKeys"); child: @convex-dev/sharded-counter
@@ -79,12 +79,20 @@ src/
 
 ## Conventions
 
-- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by `@vllnt/eslint-config/convex`).
+- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by the `convexNode` preset of
+  `@vllnt/eslint-config`).
 - Explicit `args` + `returns` on every Convex function.
 - No bare `v.any()` — aliased as `jsonValue` in `validators.ts`.
 - Terminal statuses (`revoked`, `expired`, `exhausted`) cannot be transitioned out of.
 - 100% test coverage is BLOCKING (`vitest.config.mts` thresholds).
 - Runtime deps: only official `@convex-dev/*` + `@vllnt/*`.
+
+## Foundation
+
+This package follows @vllnt/typescript and @vllnt/eslint-config strictly. Never turn off a tsconfig flag, add a
+local rule override or ignore, or use an inline eslint config to get green. A disable comment is for one line, names
+the rule and gives a reason (`// eslint-disable-next-line <rule> -- <why>`). If a rule is wrong, fix it in
+@vllnt/eslint-config. `pnpm lint` and `pnpm typecheck` pass with zero warnings.
 
 ## Generated code
 

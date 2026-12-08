@@ -1,47 +1,49 @@
-import { v } from "convex/values";
-import { query } from "./_generated/server.js";
-import { components } from "./_generated/api.js";
 import { ShardedCounter } from "@convex-dev/sharded-counter";
+import { v } from "convex/values";
+
 import { KEY_STATUS, KEY_TYPE, validateLimit } from "../shared.js";
-import { jsonValue } from "./validators.js";
-import { findKey } from "./lookup.js";
+
+import { components } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
+import { query } from "./_generated/server.js";
+import { findKey, requireOwnedKey } from "./lookup.js";
+import { jsonValue } from "./validators.js";
 
 const counter = new ShardedCounter(components.shardedCounter);
 
 const DEFAULT_PAGE_SIZE = 100;
 
 const keyItemValidator = v.object({
-  keyId: v.id("apiKeys"),
-  name: v.string(),
-  lookupPrefix: v.string(),
-  type: KEY_TYPE,
-  env: v.string(),
-  scopes: v.array(v.string()),
-  tags: v.array(v.string()),
-  status: KEY_STATUS,
-  metadata: v.optional(jsonValue),
-  remaining: v.optional(v.number()),
-  expiresAt: v.optional(v.number()),
   createdAt: v.number(),
+  env: v.string(),
+  expiresAt: v.optional(v.number()),
+  keyId: v.id("apiKeys"),
   lastUsedAt: v.optional(v.number()),
+  lookupPrefix: v.string(),
+  metadata: v.optional(jsonValue),
+  name: v.string(),
+  remaining: v.optional(v.number()),
+  scopes: v.array(v.string()),
+  status: KEY_STATUS,
+  tags: v.array(v.string()),
+  type: KEY_TYPE,
 });
 
-function mapKey(k: Doc<"apiKeys">) {
+function mapKey(key: Doc<"apiKeys">) {
   return {
-    keyId: k._id,
-    name: k.name,
-    lookupPrefix: k.lookupPrefix,
-    type: k.type,
-    env: k.env,
-    scopes: k.scopes,
-    tags: k.tags,
-    status: k.status,
-    metadata: k.metadata,
-    remaining: k.remaining,
-    expiresAt: k.expiresAt,
-    createdAt: k._creationTime,
-    lastUsedAt: k.lastUsedAt,
+    createdAt: key._creationTime,
+    env: key.env,
+    keyId: key._id,
+    lookupPrefix: key.lookupPrefix,
+    name: key.name,
+    scopes: key.scopes,
+    status: key.status,
+    tags: key.tags,
+    type: key.type,
+    ...(key.expiresAt === undefined ? {} : { expiresAt: key.expiresAt }),
+    ...(key.lastUsedAt === undefined ? {} : { lastUsedAt: key.lastUsedAt }),
+    ...(key.metadata === undefined ? {} : { metadata: key.metadata }),
+    ...(key.remaining === undefined ? {} : { remaining: key.remaining }),
   };
 }
 
@@ -53,37 +55,34 @@ function mapKey(k: Doc<"apiKeys">) {
  *
  * The stored status is not re-evaluated: a key past `expiresAt`, or a
  * rotating key past its grace window, reads as `active` / `rotating` until
- * `validate` marks it expired. Treat `active` and `rotating` as "maybe valid"
+ * `validate` marks it expired. Treat `active` and `rotating` as "not yet checked"
  * and call `validate` before trusting the key.
  */
 export const matchStatus = query({
   args: { key: v.string() },
-  returns: v.union(KEY_STATUS, v.null()),
   handler: async (ctx, { key }) => {
     const lookup = await findKey(ctx.db, key);
     return lookup.found ? lookup.key.status : null;
   },
+  returns: v.union(KEY_STATUS, v.null()),
 });
 
 export const list = query({
   args: {
-    ownerId: v.string(),
     env: v.optional(v.string()),
-    status: v.optional(KEY_STATUS),
     limit: v.optional(v.number()),
+    ownerId: v.string(),
+    status: v.optional(KEY_STATUS),
   },
-  returns: v.array(keyItemValidator),
-  handler: async (ctx, { ownerId, env, status, limit }) => {
+  handler: async (ctx, { env, limit, ownerId, status }) => {
     validateLimit(limit);
     const pageSize = limit ?? DEFAULT_PAGE_SIZE;
     let keysQuery;
     if (env !== undefined) {
-      keysQuery = ctx.db
-        .query("apiKeys")
-        .withIndex("by_owner_env", (q) => {
-          const q2 = q.eq("ownerId", ownerId).eq("env", env);
-          return status ? q2.eq("status", status) : q2;
-        });
+      keysQuery = ctx.db.query("apiKeys").withIndex("by_owner_env", (q) => {
+        const q2 = q.eq("ownerId", ownerId).eq("env", env);
+        return status ? q2.eq("status", status) : q2;
+      });
     } else if (status) {
       keysQuery = ctx.db
         .query("apiKeys")
@@ -99,16 +98,16 @@ export const list = query({
     const keys = await keysQuery.take(pageSize);
     return keys.map(mapKey);
   },
+  returns: v.array(keyItemValidator),
 });
 
 export const listByTag = query({
   args: {
+    limit: v.optional(v.number()),
     ownerId: v.string(),
     tag: v.string(),
-    limit: v.optional(v.number()),
   },
-  returns: v.array(keyItemValidator),
-  handler: async (ctx, { ownerId, tag, limit }) => {
+  handler: async (ctx, { limit, ownerId, tag }) => {
     validateLimit(limit);
     const pageSize = limit ?? DEFAULT_PAGE_SIZE;
     const matches: Doc<"apiKeys">[] = [];
@@ -124,6 +123,7 @@ export const listByTag = query({
     }
     return matches.map(mapKey);
   },
+  returns: v.array(keyItemValidator),
 });
 
 export const getUsage = query({
@@ -131,24 +131,16 @@ export const getUsage = query({
     keyId: v.id("apiKeys"),
     ownerId: v.string(),
   },
-  returns: v.object({
-    total: v.number(),
-    remaining: v.optional(v.number()),
-  }),
   handler: async (ctx, { keyId, ownerId }) => {
-    const key = await ctx.db.get("apiKeys", keyId);
-    if (!key) {
-      throw new Error("key not found");
-    }
-    if (key.ownerId !== ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
-
+    const key = await requireOwnedKey(ctx.db, keyId, ownerId);
     const total = await counter.count(ctx, keyId);
-
     return {
       total,
-      remaining: key.remaining,
+      ...(key.remaining === undefined ? {} : { remaining: key.remaining }),
     };
   },
+  returns: v.object({
+    remaining: v.optional(v.number()),
+    total: v.number(),
+  }),
 });

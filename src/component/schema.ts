@@ -1,27 +1,29 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { KEY_TYPE, KEY_STATUS } from "../shared.js";
+
+import { KEY_STATUS, KEY_TYPE } from "../shared.js";
+
 import { jsonValue } from "./validators.js";
 
 export default defineSchema({
   apiKeys: defineTable({
-    hash: v.string(),
-    lookupPrefix: v.string(),
-    keyPrefix: v.string(),
-    type: KEY_TYPE,
     env: v.string(),
-    ownerId: v.string(),
-    name: v.string(),
-    scopes: v.array(v.string()),
-    tags: v.array(v.string()),
-    status: KEY_STATUS,
-    metadata: v.optional(jsonValue),
-    remaining: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     gracePeriodEnd: v.optional(v.number()),
-    rotatedFromId: v.optional(v.id("apiKeys")),
+    hash: v.string(),
+    keyPrefix: v.string(),
     lastUsedAt: v.optional(v.number()),
+    lookupPrefix: v.string(),
+    metadata: v.optional(jsonValue),
+    name: v.string(),
+    ownerId: v.string(),
+    remaining: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
+    rotatedFromId: v.optional(v.id("apiKeys")),
+    scopes: v.array(v.string()),
+    status: KEY_STATUS,
+    tags: v.array(v.string()),
+    type: KEY_TYPE,
   })
     .index("by_lookup_prefix", ["lookupPrefix"])
     .index("by_owner_status", ["ownerId", "status"])
