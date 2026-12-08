@@ -2,20 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    // Shared dev hosts: keep test parallelism low.
-    maxWorkers: 2,
-    environment: "edge-runtime",
-    exclude: ["**/node_modules/**", "dist/**"],
-    typecheck: {
-      tsconfig: "./tsconfig.test.json",
-    },
     coverage: {
-      thresholds: {
-        statements: 100,
-        branches: 100,
-        functions: 100,
-        lines: 100,
-      },
       include: [
         "src/shared.ts",
         "src/log.ts",
@@ -26,8 +13,24 @@ export default defineConfig({
         "src/component/queries.ts",
         "src/component/validators.ts",
         "src/component/schema.ts",
-        "example/convex/example.ts",
+        "example/convex/clients.ts",
+        "example/convex/mutations.ts",
+        "example/convex/queries.ts",
+        "example/convex/validators.ts",
       ],
+      thresholds: {
+        branches: 100,
+        functions: 100,
+        lines: 100,
+        statements: 100,
+      },
+    },
+    environment: "edge-runtime",
+    exclude: ["**/node_modules/**", "dist/**"],
+    // Shared dev hosts: keep test parallelism low.
+    maxWorkers: 2,
+    typecheck: {
+      tsconfig: "./tsconfig.test.json",
     },
   },
 });

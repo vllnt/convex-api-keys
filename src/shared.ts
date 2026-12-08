@@ -2,7 +2,7 @@ import { v } from "convex/values";
 
 export const KEY_TYPE = v.union(v.literal("secret"), v.literal("publishable"));
 /** Key type, encoded in the key string as `secret` or `pub`. */
-export type KeyType = "secret" | "publishable";
+export type KeyType = "publishable" | "secret";
 
 export const KEY_STATUS = v.union(
   v.literal("active"),
@@ -14,12 +14,7 @@ export const KEY_STATUS = v.union(
 );
 /** Stored key status. `revoked`, `expired` and `exhausted` are final. */
 export type KeyStatus =
-  | "active"
-  | "disabled"
-  | "revoked"
-  | "rotating"
-  | "expired"
-  | "exhausted";
+  "active" | "disabled" | "exhausted" | "expired" | "revoked" | "rotating";
 
 export const TERMINAL_STATUSES: ReadonlySet<KeyStatus> = new Set([
   "revoked",
@@ -47,13 +42,13 @@ export function validateKeyPrefix(prefix: string): void {
   }
 }
 
-export function validateEnv(env: string): void {
-  if (!ENV_PATTERN.test(env)) {
+export function validateEnvironment(environment: string): void {
+  if (!ENV_PATTERN.test(environment)) {
     throw new Error(
-      `Invalid env "${env}": must match ^[a-zA-Z0-9-]+$ (no underscores — would break key parsing)`,
+      `Invalid env "${environment}": must match ^[a-zA-Z0-9-]+$ (no underscores — would break key parsing)`,
     );
   }
-  if (env.length > MAX_STRING_LENGTH) {
+  if (environment.length > MAX_STRING_LENGTH) {
     throw new Error(`env must be <= ${MAX_STRING_LENGTH} characters`);
   }
 }
@@ -76,32 +71,42 @@ function metadataSize(metadata: unknown): number {
   return json.length + bytes;
 }
 
-export function validateSizeLimits(args: {
-  metadata?: unknown;
-  scopes?: string[];
-  tags?: string[];
-  name?: string;
-}): void {
-  if (args.metadata !== undefined) {
-    const size = metadataSize(args.metadata);
-    if (size > MAX_METADATA_SIZE) {
-      throw new Error(`metadata must be <= ${MAX_METADATA_SIZE} bytes (got ${size})`);
-    }
+function validateMetadataSize(metadata: unknown): void {
+  if (metadata === undefined) {
+    return;
   }
-  if (args.scopes && args.scopes.length > MAX_SCOPES) {
-    throw new Error(`scopes must have <= ${MAX_SCOPES} entries (got ${args.scopes.length})`);
-  }
-  if (args.scopes?.some((scope) => scope.length > MAX_STRING_LENGTH)) {
-    throw new Error(`each scope must be <= ${MAX_STRING_LENGTH} characters`);
-  }
-  if (args.tags && args.tags.length > MAX_TAGS) {
-    throw new Error(`tags must have <= ${MAX_TAGS} entries (got ${args.tags.length})`);
-  }
-  if (args.name && args.name.length > MAX_STRING_LENGTH) {
-    throw new Error(`name must be <= ${MAX_STRING_LENGTH} characters`);
+  const size = metadataSize(metadata);
+  if (size > MAX_METADATA_SIZE) {
+    throw new Error(
+      `metadata must be <= ${MAX_METADATA_SIZE} bytes (got ${size})`,
+    );
   }
 }
 
+export function validateSizeLimits(input: {
+  metadata?: unknown;
+  name?: string;
+  scopes?: string[];
+  tags?: string[];
+}): void {
+  validateMetadataSize(input.metadata);
+  if (input.scopes && input.scopes.length > MAX_SCOPES) {
+    throw new Error(
+      `scopes must have <= ${MAX_SCOPES} entries (got ${input.scopes.length})`,
+    );
+  }
+  if (input.scopes?.some((scope) => scope.length > MAX_STRING_LENGTH)) {
+    throw new Error(`each scope must be <= ${MAX_STRING_LENGTH} characters`);
+  }
+  if (input.tags && input.tags.length > MAX_TAGS) {
+    throw new Error(
+      `tags must have <= ${MAX_TAGS} entries (got ${input.tags.length})`,
+    );
+  }
+  if (input.name && input.name.length > MAX_STRING_LENGTH) {
+    throw new Error(`name must be <= ${MAX_STRING_LENGTH} characters`);
+  }
+}
 
 export function validateNonEmpty(field: string, value: string): void {
   if (value.length === 0) {
@@ -124,52 +129,58 @@ export function validateTag(tag: string): void {
 }
 
 export function validateTags(tags: string[]): void {
-  for (const tag of tags) {
+  tags.forEach((tag) => {
     validateTag(tag);
-  }
+  });
 }
 
 export const KEY_PREFIX_SEPARATOR = "_";
 
-export function parseKeyString(key: string): {
-  valid: false;
-  reason: "malformed";
-} | {
-  valid: true;
-  prefix: string;
-  type: string;
+type ParsedKey = {
   env: string;
   lookupPrefix: string;
+  prefix: string;
   secret: string;
-} {
+  type: string;
+  valid: true;
+};
+
+type MalformedKey = {
+  reason: "malformed";
+  valid: false;
+};
+
+export function parseKeyString(key: string): MalformedKey | ParsedKey {
   const parts = key.split(KEY_PREFIX_SEPARATOR);
   if (parts.length !== 5) {
-    return { valid: false, reason: "malformed" };
+    return { reason: "malformed", valid: false };
   }
-  const [prefix, type, env, lookupPrefix, secret] = parts;
-  if (!prefix || !type || !env || !lookupPrefix || !secret) {
-    return { valid: false, reason: "malformed" };
+  const [prefix, type, environment, lookupPrefix, secret] = parts;
+  if (!prefix || !type || !environment || !lookupPrefix || !secret) {
+    return { reason: "malformed", valid: false };
   }
   if (type !== "secret" && type !== "pub") {
-    return { valid: false, reason: "malformed" };
+    return { reason: "malformed", valid: false };
   }
   if (lookupPrefix.length !== 8) {
-    return { valid: false, reason: "malformed" };
+    return { reason: "malformed", valid: false };
   }
   if (secret.length !== 64) {
-    return { valid: false, reason: "malformed" };
+    return { reason: "malformed", valid: false };
   }
-  return { valid: true, prefix, type, env, lookupPrefix, secret };
+  return { env: environment, lookupPrefix, prefix, secret, type, valid: true };
 }
 
 export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) {
     return false;
   }
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
+  const result = Array.from(
+    { length: a.length },
+    (_, index) =>
+      // eslint-disable-next-line unicorn/prefer-code-point -- compares UTF-16 code units at the same index of both strings, as main did
+      a.charCodeAt(index) ^ b.charCodeAt(index),
+  ).reduce((accumulator, bits) => accumulator | bits, 0);
   return result === 0;
 }
 

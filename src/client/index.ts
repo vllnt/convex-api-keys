@@ -4,53 +4,59 @@ import type {
   FunctionVisibility,
   OptionalRestArgs,
 } from "convex/server";
+
 import type { ComponentApi } from "../component/_generated/component.js";
+
 import type {
   CreateKeyOptions,
   CreateKeyResult,
-  ValidationResult,
-  ValidationFailureReason,
   KeyMetadata,
-  UsageStats,
-  RotateResult,
-  KeyType,
   KeyStatus,
+  KeyType,
+  RotateResult,
+  UsageStats,
+  ValidationResult,
 } from "./types.js";
 
 export type {
   CreateKeyOptions,
   CreateKeyResult,
-  ValidationResult,
-  ValidationFailureReason,
   KeyMetadata,
-  UsageStats,
-  RotateResult,
-  KeyType,
   KeyStatus,
-};
+  KeyType,
+  RotateResult,
+  UsageStats,
+  ValidationFailureReason,
+  ValidationResult,
+} from "./types.js";
 
 /** Any Convex context that can run a mutation: a mutation, action or HTTP action `ctx`. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface RunMutationCtx {
-  runMutation<Mutation extends FunctionReference<"mutation", FunctionVisibility>>(
-    mutation: Mutation,
-    ...args: OptionalRestArgs<Mutation>
-  ): Promise<FunctionReturnType<Mutation>>;
+  runMutation<
+    TMutation extends FunctionReference<"mutation", FunctionVisibility>,
+  >(
+    mutation: TMutation,
+    ...args: OptionalRestArgs<TMutation>
+  ): Promise<FunctionReturnType<TMutation>>;
 }
 
 /** Any Convex context that can run a query: a query, mutation, action or HTTP action `ctx`. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface RunQueryCtx {
-  runQuery<Query extends FunctionReference<"query", FunctionVisibility>>(
-    query: Query,
-    ...args: OptionalRestArgs<Query>
-  ): Promise<FunctionReturnType<Query>>;
+  runQuery<TQuery extends FunctionReference<"query", FunctionVisibility>>(
+    query: TQuery,
+    ...args: OptionalRestArgs<TQuery>
+  ): Promise<FunctionReturnType<TQuery>>;
 }
 
 /** Options for `new ApiKeys(component, config)`. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface ApiKeysConfig {
-  /** First segment of every key created by this client; letters and digits only. Default `"vk"`. */
-  prefix?: string;
   /** Key type when `create` gets no `type`. Default `"secret"`. */
   defaultType?: KeyType;
+  /** First segment of every key created by this client; letters and digits only. Default `"vk"`. */
+  prefix?: string;
 }
 
 /**
@@ -67,8 +73,8 @@ export interface ApiKeysConfig {
 export class ApiKeys {
   /** The mounted component API this client calls (`components.apiKeys`). */
   public component: ComponentApi;
-  private prefix: string;
-  private defaultType: KeyType;
+  private readonly prefix: string;
+  private readonly defaultType: KeyType;
 
   /**
    * Create a client for one mounted component.
@@ -91,19 +97,24 @@ export class ApiKeys {
     options: CreateKeyOptions,
   ): Promise<CreateKeyResult> {
     const result = await ctx.runMutation(this.component.mutations.create, {
+      env: options.env ?? "live",
+      keyPrefix: this.prefix,
       name: options.name,
       ownerId: options.ownerId,
       type: options.type ?? this.defaultType,
-      scopes: options.scopes,
-      tags: options.tags,
-      env: options.env ?? "live",
-      metadata: options.metadata,
-      remaining: options.remaining,
-      expiresAt: options.expiresAt,
-      keyPrefix: this.prefix,
+      ...(options.expiresAt === undefined
+        ? {}
+        : { expiresAt: options.expiresAt }),
+      ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
+      ...(options.remaining === undefined
+        ? {}
+        : { remaining: options.remaining }),
+      ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
+      ...(options.tags === undefined ? {} : { tags: options.tags }),
     });
 
-    return { keyId: result.keyId as string, key: result.key };
+    // eslint-disable-next-line perfectionist/sort-objects -- the caller gets this object as is; keep the key order main returned
+    return { keyId: result.keyId, key: result.key };
   }
 
   /**
@@ -115,17 +126,19 @@ export class ApiKeys {
     ctx: RunMutationCtx,
     args: { key: string },
   ): Promise<ValidationResult> {
-    return await ctx.runMutation(
-      this.component.mutations.validate,
-      { key: args.key },
-    ) as ValidationResult;
+    return (await ctx.runMutation(this.component.mutations.validate, {
+      key: args.key,
+    })) as ValidationResult;
   }
 
   /**
    * Permanently revoke a key owned by `ownerId`. Does nothing for a key that is
    * already `revoked`, `expired` or `exhausted`.
    */
-  async revoke(ctx: RunMutationCtx, args: { keyId: string; ownerId: string }): Promise<void> {
+  async revoke(
+    ctx: RunMutationCtx,
+    args: { keyId: string; ownerId: string },
+  ): Promise<void> {
     await ctx.runMutation(this.component.mutations.revoke, {
       keyId: args.keyId,
       ownerId: args.ownerId,
@@ -150,13 +163,15 @@ export class ApiKeys {
    */
   async rotate(
     ctx: RunMutationCtx,
-    args: { keyId: string; ownerId: string; gracePeriodMs?: number },
+    args: { gracePeriodMs?: number; keyId: string; ownerId: string },
   ): Promise<RotateResult> {
     return await ctx.runMutation(this.component.mutations.rotate, {
       keyId: args.keyId,
       ownerId: args.ownerId,
-      gracePeriodMs: args.gracePeriodMs,
-    }) as RotateResult;
+      ...(args.gracePeriodMs === undefined
+        ? {}
+        : { gracePeriodMs: args.gracePeriodMs }),
+    });
   }
 
   /**
@@ -165,23 +180,17 @@ export class ApiKeys {
    */
   async list(
     ctx: RunQueryCtx,
-    args: { ownerId: string; env?: string; status?: KeyStatus; limit?: number },
+    args: { env?: string; limit?: number; ownerId: string; status?: KeyStatus },
   ): Promise<KeyMetadata[]> {
-    return await ctx.runQuery(
-      this.component.queries.list,
-      args,
-    ) as unknown as KeyMetadata[];
+    return await ctx.runQuery(this.component.queries.list, args);
   }
 
   /** Up to `limit` (default 100) keys of `ownerId` that have `tag`. No cursor. */
   async listByTag(
     ctx: RunQueryCtx,
-    args: { ownerId: string; tag: string; limit?: number },
+    args: { limit?: number; ownerId: string; tag: string },
   ): Promise<KeyMetadata[]> {
-    return await ctx.runQuery(
-      this.component.queries.listByTag,
-      args,
-    ) as unknown as KeyMetadata[];
+    return await ctx.runQuery(this.component.queries.listByTag, args);
   }
 
   /** Change `name`, `scopes`, `tags` or `metadata` of a key that is not final. */
@@ -189,25 +198,28 @@ export class ApiKeys {
     ctx: RunMutationCtx,
     args: {
       keyId: string;
-      ownerId: string;
+      metadata?: Record<string, unknown>;
       name?: string;
+      ownerId: string;
       scopes?: string[];
       tags?: string[];
-      metadata?: Record<string, unknown>;
     },
   ): Promise<void> {
     await ctx.runMutation(this.component.mutations.update, {
       keyId: args.keyId,
       ownerId: args.ownerId,
-      name: args.name,
-      scopes: args.scopes,
-      tags: args.tags,
-      metadata: args.metadata,
+      ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
+      ...(args.name === undefined ? {} : { name: args.name }),
+      ...(args.scopes === undefined ? {} : { scopes: args.scopes }),
+      ...(args.tags === undefined ? {} : { tags: args.tags }),
     });
   }
 
   /** Pause an `active` key; `validate` then returns `reason: "disabled"`. */
-  async disable(ctx: RunMutationCtx, args: { keyId: string; ownerId: string }): Promise<void> {
+  async disable(
+    ctx: RunMutationCtx,
+    args: { keyId: string; ownerId: string },
+  ): Promise<void> {
     await ctx.runMutation(this.component.mutations.disable, {
       keyId: args.keyId,
       ownerId: args.ownerId,
@@ -215,7 +227,10 @@ export class ApiKeys {
   }
 
   /** Resume a `disabled` key. */
-  async enable(ctx: RunMutationCtx, args: { keyId: string; ownerId: string }): Promise<void> {
+  async enable(
+    ctx: RunMutationCtx,
+    args: { keyId: string; ownerId: string },
+  ): Promise<void> {
     await ctx.runMutation(this.component.mutations.enable, {
       keyId: args.keyId,
       ownerId: args.ownerId,
@@ -227,8 +242,13 @@ export class ApiKeys {
    * unknown key. Read-only: no usage count, no expiry update. `active` and
    * `rotating` still need `validate()` before the key is trusted.
    */
-  async matchStatus(ctx: RunQueryCtx, args: { key: string }): Promise<KeyStatus | null> {
-    return await ctx.runQuery(this.component.queries.matchStatus, { key: args.key });
+  async matchStatus(
+    ctx: RunQueryCtx,
+    args: { key: string },
+  ): Promise<KeyStatus | null> {
+    return await ctx.runQuery(this.component.queries.matchStatus, {
+      key: args.key,
+    });
   }
 
   /**
@@ -242,7 +262,7 @@ export class ApiKeys {
     return await ctx.runQuery(this.component.queries.getUsage, {
       keyId: args.keyId,
       ownerId: args.ownerId,
-    }) as UsageStats;
+    });
   }
 
   /**

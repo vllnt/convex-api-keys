@@ -1,83 +1,83 @@
-import type { KeyType, KeyStatus } from "../shared.js";
-
-export type { KeyType, KeyStatus };
+import type { KeyStatus, KeyType } from "../shared.js";
 
 /** Options for `ApiKeys.create`. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface CreateKeyOptions {
+  env?: string;
+  expiresAt?: number;
+  metadata?: Record<string, unknown>;
   name: string;
   ownerId: string;
-  type?: KeyType;
+  remaining?: number;
   scopes?: string[];
   tags?: string[];
-  env?: string;
-  metadata?: Record<string, unknown>;
-  remaining?: number;
-  expiresAt?: number;
+  type?: KeyType;
 }
 
 /** Result of `ApiKeys.create`: the new key's id and its raw value, returned once. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface CreateKeyResult {
-  keyId: string;
   key: string;
+  keyId: string;
 }
 
 /** `validate` result for a usable key. */
-export interface ValidationSuccess {
-  valid: true;
-  keyId: string;
-  ownerId: string;
-  type: KeyType;
+export type ValidationSuccess = {
   env: string;
+  keyId: string;
+  metadata?: Record<string, unknown>;
+  ownerId: string;
+  remaining?: number;
   scopes: string[];
   tags: string[];
-  metadata?: Record<string, unknown>;
-  remaining?: number;
-}
+  type: KeyType;
+  valid: true;
+};
 
 /** Why `validate` rejected a key. */
 export type ValidationFailureReason =
-  | "malformed"
-  | "not_found"
-  | "revoked"
-  | "disabled"
-  | "expired"
-  | "exhausted";
+  "disabled" | "exhausted" | "expired" | "malformed" | "not_found" | "revoked";
 
 /** `validate` result for an unusable key. */
-export interface ValidationFailure {
-  valid: false;
+export type ValidationFailure = {
   reason: ValidationFailureReason;
-}
+  valid: false;
+};
 
 /** Result of `ApiKeys.validate`; narrow on `valid`. */
-export type ValidationResult = ValidationSuccess | ValidationFailure;
+export type ValidationResult = ValidationFailure | ValidationSuccess;
 
 /** One key as returned by `list` and `listByTag`, without the raw key or hash. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface KeyMetadata {
-  keyId: string;
-  name: string;
-  lookupPrefix: string;
-  type: KeyType;
-  env: string;
-  scopes: string[];
-  tags: string[];
-  status: KeyStatus;
-  metadata?: Record<string, unknown>;
-  remaining?: number;
-  expiresAt?: number;
   createdAt: number;
+  env: string;
+  expiresAt?: number;
+  keyId: string;
   lastUsedAt?: number;
+  lookupPrefix: string;
+  metadata?: Record<string, unknown>;
+  name: string;
+  remaining?: number;
+  scopes: string[];
+  status: KeyStatus;
+  tags: string[];
+  type: KeyType;
 }
 
 /** Result of `ApiKeys.getUsage`. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface UsageStats {
-  total: number;
   remaining?: number;
+  total: number;
 }
 
 /** Result of `ApiKeys.rotate`: the replacement key and when the old one stops working. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface RotateResult {
-  newKeyId: string;
   newKey: string;
+  newKeyId: string;
   oldKeyExpiresAt: number;
 }
+
+export type { KeyStatus, KeyType } from "../shared.js";

@@ -1,24 +1,31 @@
-import { v } from "convex/values";
-import { mutation } from "./_generated/server.js";
-import { components } from "./_generated/api.js";
 import { ShardedCounter } from "@convex-dev/sharded-counter";
+import { type ObjectType, v } from "convex/values";
+
+import { createLogger } from "../log.js";
 import {
+  KEY_PREFIX_SEPARATOR,
   KEY_TYPE,
-  TERMINAL_STATUSES,
+  type KeyType,
+  MAX_STRING_LENGTH,
   sha256Hex,
+  TERMINAL_STATUSES,
+  validateEnvironment,
+  validateKeyPrefix,
+  validateNonEmpty,
+  validateSizeLimits,
   validateTag,
   validateTags,
-  validateNonEmpty,
-  validateKeyPrefix,
-  validateEnv,
-  validateSizeLimits,
-  KEY_PREFIX_SEPARATOR,
-  MAX_STRING_LENGTH,
 } from "../shared.js";
-import { createLogger } from "../log.js";
+
+import { components } from "./_generated/api.js";
+import type { Doc, Id } from "./_generated/dataModel.js";
+import {
+  type DatabaseReader,
+  type DatabaseWriter,
+  mutation,
+} from "./_generated/server.js";
+import { findKey, type KeyLookup, requireOwnedKey } from "./lookup.js";
 import { jsonValue } from "./validators.js";
-import { findKey } from "./lookup.js";
-import type { KeyStatus } from "../shared.js";
 
 const log = createLogger("api-keys");
 
@@ -32,198 +39,271 @@ function generateRandomHex(length: number): string {
     .join("");
 }
 
+/** A new raw key and the stored parts derived from it. */
+async function mintKey(
+  prefix: string,
+  type: KeyType,
+  environment: string,
+): Promise<{ hash: string; lookupPrefix: string; rawKey: string }> {
+  const typeShort = type === "publishable" ? "pub" : "secret";
+  const lookupPrefix = generateRandomHex(8);
+  const secretHex = generateRandomHex(64);
+  const rawKey = [prefix, typeShort, environment, lookupPrefix, secretHex].join(
+    KEY_PREFIX_SEPARATOR,
+  );
+  const hash = await sha256Hex(rawKey);
+  return { hash, lookupPrefix, rawKey };
+}
+
+const createArgs = {
+  env: v.optional(v.string()),
+  expiresAt: v.optional(v.number()),
+  keyPrefix: v.optional(v.string()),
+  metadata: v.optional(jsonValue),
+  name: v.string(),
+  ownerId: v.string(),
+  remaining: v.optional(v.number()),
+  scopes: v.optional(v.array(v.string())),
+  tags: v.optional(v.array(v.string())),
+  type: v.optional(KEY_TYPE),
+};
+
+function validateCreateLimits(args: ObjectType<typeof createArgs>): void {
+  validateNonEmpty("ownerId", args.ownerId);
+  validateNonEmpty("name", args.name);
+  if (args.ownerId.length > MAX_STRING_LENGTH) {
+    throw new Error(`ownerId must be <= ${MAX_STRING_LENGTH} characters`);
+  }
+  // NaN and Infinity never compare as expired, so reject them explicitly.
+  if (
+    args.expiresAt !== undefined &&
+    !(Number.isFinite(args.expiresAt) && args.expiresAt > Date.now())
+  ) {
+    throw new Error("expiresAt must be in the future (finite timestamp)");
+  }
+  if (
+    args.remaining !== undefined &&
+    !(Number.isInteger(args.remaining) && args.remaining > 0)
+  ) {
+    throw new Error("remaining must be > 0 (finite integer)");
+  }
+  if (args.tags) {
+    validateTags(args.tags);
+  }
+}
+
+/** Checks `create` arguments in main's order and fills in the defaults. */
+type CreateSettings = { environment: string; prefix: string; type: KeyType };
+
+function createSettings(args: ObjectType<typeof createArgs>): CreateSettings {
+  validateCreateLimits(args);
+  const prefix = args.keyPrefix ?? "vk";
+  validateKeyPrefix(prefix);
+  const environment = args.env ?? "live";
+  validateEnvironment(environment);
+  validateSizeLimits(args);
+  return { environment, prefix, type: args.type ?? "secret" };
+}
+
+/** Mints a key and inserts its row; returns the id and the raw key. */
+async function insertNewKey(
+  db: DatabaseWriter,
+  args: ObjectType<typeof createArgs>,
+  settings: CreateSettings,
+): Promise<{ keyId: Id<"apiKeys">; rawKey: string }> {
+  const { environment, prefix, type } = settings;
+  const { hash, lookupPrefix, rawKey } = await mintKey(
+    prefix,
+    type,
+    environment,
+  );
+  const keyId = await db.insert("apiKeys", {
+    env: environment,
+    hash,
+    keyPrefix: prefix,
+    lookupPrefix,
+    name: args.name,
+    ownerId: args.ownerId,
+    scopes: args.scopes ?? [],
+    status: "active",
+    tags: args.tags ?? [],
+    type,
+    ...(args.expiresAt === undefined ? {} : { expiresAt: args.expiresAt }),
+    ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
+    ...(args.remaining === undefined ? {} : { remaining: args.remaining }),
+  });
+  return { keyId, rawKey };
+}
+
 export const create = mutation({
-  args: {
-    name: v.string(),
-    ownerId: v.string(),
-    type: v.optional(KEY_TYPE),
-    scopes: v.optional(v.array(v.string())),
-    tags: v.optional(v.array(v.string())),
-    env: v.optional(v.string()),
-    metadata: v.optional(jsonValue),
-    remaining: v.optional(v.number()),
-    expiresAt: v.optional(v.number()),
-    keyPrefix: v.optional(v.string()),
+  args: createArgs,
+  handler: async (ctx, args) => {
+    const settings = createSettings(args);
+    const { keyId, rawKey } = await insertNewKey(ctx.db, args, settings);
+    const { ownerId } = args;
+    const { environment, type } = settings;
+    // eslint-disable-next-line perfectionist/sort-objects -- log field order is visible in Convex logs; keep main's order
+    log.info("key.created", { keyId, ownerId, type, env: environment });
+    return { key: rawKey, keyId };
   },
   returns: v.object({
-    keyId: v.id("apiKeys"),
     key: v.string(),
+    keyId: v.id("apiKeys"),
   }),
-  handler: async (ctx, args) => {
-    validateNonEmpty("ownerId", args.ownerId);
-    validateNonEmpty("name", args.name);
-    if (args.ownerId.length > MAX_STRING_LENGTH) {
-      throw new Error(`ownerId must be <= ${MAX_STRING_LENGTH} characters`);
-    }
-    // NaN and Infinity never compare as expired, so reject them explicitly.
-    if (
-      args.expiresAt !== undefined &&
-      !(Number.isFinite(args.expiresAt) && args.expiresAt > Date.now())
-    ) {
-      throw new Error("expiresAt must be in the future (finite timestamp)");
-    }
-    if (args.remaining !== undefined && !(Number.isInteger(args.remaining) && args.remaining > 0)) {
-      throw new Error("remaining must be > 0 (finite integer)");
-    }
-    if (args.tags) {
-      validateTags(args.tags);
-    }
-
-    const prefix = args.keyPrefix ?? "vk";
-    validateKeyPrefix(prefix);
-    const env = args.env ?? "live";
-    validateEnv(env);
-    validateSizeLimits({ metadata: args.metadata, scopes: args.scopes, tags: args.tags, name: args.name });
-
-    const type = args.type ?? "secret";
-    const typeShort = type === "publishable" ? "pub" : "secret";
-
-    const lookupPrefix = generateRandomHex(8);
-    const secretHex = generateRandomHex(64);
-    const rawKey = [prefix, typeShort, env, lookupPrefix, secretHex].join(
-      KEY_PREFIX_SEPARATOR,
-    );
-    const hash = await sha256Hex(rawKey);
-
-    const keyId = await ctx.db.insert("apiKeys", {
-      hash,
-      lookupPrefix,
-      keyPrefix: prefix,
-      type,
-      env,
-      ownerId: args.ownerId,
-      name: args.name,
-      scopes: args.scopes ?? [],
-      tags: args.tags ?? [],
-      status: "active",
-      metadata: args.metadata,
-      remaining: args.remaining,
-      expiresAt: args.expiresAt,
-    });
-
-    log.info("key.created", { keyId, ownerId: args.ownerId, type, env });
-    return { keyId, key: rawKey };
-  },
 });
 
 const LAST_USED_AT_THROTTLE_MS = 60_000;
+
+/** Statuses that `validate` refuses as stored, without a write. */
+const REFUSED_STATUSES: ReadonlySet<string> = new Set([
+  "disabled",
+  "exhausted",
+  "expired",
+  "revoked",
+]);
+
+type ValidationFailure = { reason: string; valid: false };
+
+/**
+ * The failure for a key that has run out of time or uses; marks a key past
+ * `expiresAt` or past its grace window as expired, and a key with no uses
+ * left as exhausted.
+ */
+async function lapsedRefusal(
+  db: DatabaseWriter,
+  key: Doc<"apiKeys">,
+  now: number,
+): Promise<undefined | ValidationFailure> {
+  if (key.expiresAt && key.expiresAt <= now) {
+    await db.patch("apiKeys", key._id, { status: "expired" });
+    log.info("key.expired", { keyId: key._id });
+    return { reason: "expired", valid: false };
+  }
+  if (
+    key.status === "rotating" &&
+    key.gracePeriodEnd &&
+    key.gracePeriodEnd <= now
+  ) {
+    await db.patch("apiKeys", key._id, { status: "expired" });
+    log.info("key.expired", { keyId: key._id, reason: "grace_period_ended" });
+    return { reason: "expired", valid: false };
+  }
+  if (key.remaining !== undefined && key.remaining <= 0) {
+    await db.patch("apiKeys", key._id, { status: "exhausted" });
+    log.info("key.exhausted", { keyId: key._id });
+    return { reason: "exhausted", valid: false };
+  }
+  return undefined;
+}
+
+/** The failure for a key that `validate` must refuse, or undefined. */
+async function refusal(
+  db: DatabaseWriter,
+  key: Doc<"apiKeys">,
+  now: number,
+): Promise<undefined | ValidationFailure> {
+  if (REFUSED_STATUSES.has(key.status)) {
+    log.info("key.validate_failed", { keyId: key._id, reason: key.status });
+    return { reason: key.status, valid: false };
+  }
+  return await lapsedRefusal(db, key, now);
+}
+
+/** The failure for a key string that is malformed or matches no key. */
+function lookupFailure(
+  lookup: Extract<KeyLookup, { found: false }>,
+): ValidationFailure {
+  log.info("key.validate_failed", {
+    reason: lookup.reason,
+    ...(lookup.lookupPrefix === undefined
+      ? {}
+      : { lookupPrefix: lookup.lookupPrefix }),
+  });
+  return { reason: lookup.reason, valid: false };
+}
+
+/** Counts one use: updates `remaining`, `status` and `lastUsedAt` as needed. */
+async function recordUse(
+  db: DatabaseWriter,
+  key: Doc<"apiKeys">,
+  now: number,
+): Promise<number | undefined> {
+  const newRemaining =
+    key.remaining === undefined ? undefined : key.remaining - 1;
+  const shouldUpdateLastUsed =
+    !key.lastUsedAt || now - key.lastUsedAt >= LAST_USED_AT_THROTTLE_MS;
+
+  const patch: Partial<Doc<"apiKeys">> = {};
+  if (newRemaining !== undefined) {
+    patch.remaining = newRemaining;
+    if (newRemaining === 0) {
+      patch.status = "exhausted";
+    }
+  }
+  if (shouldUpdateLastUsed) {
+    patch.lastUsedAt = now;
+  }
+  if (Object.keys(patch).length > 0) {
+    await db.patch("apiKeys", key._id, patch);
+  }
+  if (newRemaining === 0) {
+    log.info("key.exhausted", { keyId: key._id });
+  }
+  return newRemaining;
+}
+
+/** The success result for `key`; logs the use. */
+function validated(key: Doc<"apiKeys">, remaining: number | undefined) {
+  log.info("key.validated", { keyId: key._id, ownerId: key.ownerId });
+  return {
+    env: key.env,
+    keyId: key._id,
+    ownerId: key.ownerId,
+    scopes: key.scopes,
+    tags: key.tags,
+    type: key.type,
+    valid: true as const,
+    ...(key.metadata === undefined ? {} : { metadata: key.metadata }),
+    ...(remaining === undefined ? {} : { remaining }),
+  };
+}
 
 export const validate = mutation({
   args: {
     key: v.string(),
   },
-  returns: v.union(
-    v.object({
-      valid: v.literal(true),
-      keyId: v.id("apiKeys"),
-      ownerId: v.string(),
-      type: KEY_TYPE,
-      env: v.string(),
-      scopes: v.array(v.string()),
-      tags: v.array(v.string()),
-      metadata: v.optional(jsonValue),
-      remaining: v.optional(v.number()),
-    }),
-    v.object({
-      valid: v.literal(false),
-      reason: v.string(),
-    }),
-  ),
   handler: async (ctx, { key }) => {
     const lookup = await findKey(ctx.db, key);
     if (!lookup.found) {
-      log.info("key.validate_failed", {
-        reason: lookup.reason,
-        ...(lookup.lookupPrefix === undefined ? {} : { lookupPrefix: lookup.lookupPrefix }),
-      });
-      return { valid: false as const, reason: lookup.reason };
+      return lookupFailure(lookup);
     }
     const matchedKey = lookup.key;
-
     const now = Date.now();
-
-    if (matchedKey.status === "revoked") {
-      log.info("key.validate_failed", { keyId: matchedKey._id, reason: "revoked" });
-      return { valid: false as const, reason: "revoked" };
+    const refused = await refusal(ctx.db, matchedKey, now);
+    if (refused) {
+      return refused;
     }
-
-    if (matchedKey.status === "expired") {
-      log.info("key.validate_failed", { keyId: matchedKey._id, reason: "expired" });
-      return { valid: false as const, reason: "expired" };
-    }
-
-    if (matchedKey.status === "disabled") {
-      log.info("key.validate_failed", { keyId: matchedKey._id, reason: "disabled" });
-      return { valid: false as const, reason: "disabled" };
-    }
-
-    if (matchedKey.status === "exhausted") {
-      log.info("key.validate_failed", { keyId: matchedKey._id, reason: "exhausted" });
-      return { valid: false as const, reason: "exhausted" };
-    }
-
-    if (matchedKey.expiresAt && matchedKey.expiresAt <= now) {
-      await ctx.db.patch("apiKeys", matchedKey._id, { status: "expired" });
-      log.info("key.expired", { keyId: matchedKey._id });
-      return { valid: false as const, reason: "expired" };
-    }
-
-    if (
-      matchedKey.status === "rotating" &&
-      matchedKey.gracePeriodEnd &&
-      matchedKey.gracePeriodEnd <= now
-    ) {
-      await ctx.db.patch("apiKeys", matchedKey._id, { status: "expired" });
-      log.info("key.expired", { keyId: matchedKey._id, reason: "grace_period_ended" });
-      return { valid: false as const, reason: "expired" };
-    }
-
-    let newRemaining = matchedKey.remaining;
-    if (matchedKey.remaining !== undefined) {
-      if (matchedKey.remaining <= 0) {
-        await ctx.db.patch("apiKeys", matchedKey._id, { status: "exhausted" });
-        log.info("key.exhausted", { keyId: matchedKey._id });
-        return { valid: false as const, reason: "exhausted" };
-      }
-      newRemaining = matchedKey.remaining - 1;
-    }
-
-    const shouldUpdateLastUsed =
-      !matchedKey.lastUsedAt || now - matchedKey.lastUsedAt >= LAST_USED_AT_THROTTLE_MS;
-
-    const patch: Record<string, unknown> = {};
-    if (newRemaining !== matchedKey.remaining) {
-      patch.remaining = newRemaining;
-      if (newRemaining === 0) {
-        patch.status = "exhausted";
-      }
-    }
-    if (shouldUpdateLastUsed) {
-      patch.lastUsedAt = now;
-    }
-    if (Object.keys(patch).length > 0) {
-      await ctx.db.patch("apiKeys", matchedKey._id, patch);
-    }
-    if (newRemaining === 0) {
-      log.info("key.exhausted", { keyId: matchedKey._id });
-    }
-
+    const newRemaining = await recordUse(ctx.db, matchedKey, now);
     await counter.add(ctx, matchedKey._id, 1);
-
-    log.info("key.validated", { keyId: matchedKey._id, ownerId: matchedKey.ownerId });
-
-    return {
-      valid: true as const,
-      keyId: matchedKey._id,
-      ownerId: matchedKey.ownerId,
-      type: matchedKey.type,
-      env: matchedKey.env,
-      scopes: matchedKey.scopes,
-      tags: matchedKey.tags,
-      metadata: matchedKey.metadata,
-      remaining: newRemaining,
-    };
+    return validated(matchedKey, newRemaining);
   },
+  returns: v.union(
+    v.object({
+      env: v.string(),
+      keyId: v.id("apiKeys"),
+      metadata: v.optional(jsonValue),
+      ownerId: v.string(),
+      remaining: v.optional(v.number()),
+      scopes: v.array(v.string()),
+      tags: v.array(v.string()),
+      type: KEY_TYPE,
+      valid: v.literal(true),
+    }),
+    v.object({
+      reason: v.string(),
+      valid: v.literal(false),
+    }),
+  ),
 });
 
 export const revoke = mutation({
@@ -231,168 +311,181 @@ export const revoke = mutation({
     keyId: v.id("apiKeys"),
     ownerId: v.string(),
   },
-  returns: v.null(),
   handler: async (ctx, { keyId, ownerId }) => {
-    const key = await ctx.db.get("apiKeys", keyId);
-    if (!key) {
-      throw new Error("key not found");
-    }
-    if (key.ownerId !== ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
+    const key = await requireOwnedKey(ctx.db, keyId, ownerId);
     // Revoked, expired and exhausted keys are final: revoking one changes nothing.
     if (TERMINAL_STATUSES.has(key.status)) {
       return null;
     }
-    await ctx.db.patch("apiKeys", keyId, { status: "revoked", revokedAt: Date.now() });
+    await ctx.db.patch("apiKeys", keyId, {
+      revokedAt: Date.now(),
+      status: "revoked",
+    });
     log.info("key.revoked", { keyId, ownerId });
     return null;
   },
+  returns: v.null(),
 });
+
+/** Keys of `ownerId` with `status`, through the owner/status index. */
+async function ownerKeysWithStatus(
+  db: DatabaseReader,
+  ownerId: string,
+  status: "active" | "disabled" | "rotating",
+): Promise<Doc<"apiKeys">[]> {
+  return await db
+    .query("apiKeys")
+    .withIndex("by_owner_status", (q) =>
+      q.eq("ownerId", ownerId).eq("status", status),
+    )
+    .collect();
+}
 
 export const revokeByTag = mutation({
   args: {
     ownerId: v.string(),
     tag: v.string(),
   },
-  returns: v.object({ revokedCount: v.number() }),
   handler: async (ctx, { ownerId, tag }) => {
     validateTag(tag);
-    const activeKeys = await ctx.db
-      .query("apiKeys")
-      .withIndex("by_owner_status", (q) => q.eq("ownerId", ownerId).eq("status", "active"))
-      .collect();
-    const rotatingKeys = await ctx.db
-      .query("apiKeys")
-      .withIndex("by_owner_status", (q) => q.eq("ownerId", ownerId).eq("status", "rotating"))
-      .collect();
-    const disabledKeys = await ctx.db
-      .query("apiKeys")
-      .withIndex("by_owner_status", (q) => q.eq("ownerId", ownerId).eq("status", "disabled"))
-      .collect();
-
-    const allKeys = [...activeKeys, ...rotatingKeys, ...disabledKeys];
+    const allKeys = [
+      ...(await ownerKeysWithStatus(ctx.db, ownerId, "active")),
+      ...(await ownerKeysWithStatus(ctx.db, ownerId, "rotating")),
+      ...(await ownerKeysWithStatus(ctx.db, ownerId, "disabled")),
+    ];
     let revokedCount = 0;
     const now = Date.now();
     for (const key of allKeys) {
       if (key.tags.includes(tag)) {
-        await ctx.db.patch("apiKeys", key._id, { status: "revoked", revokedAt: now });
+        await ctx.db.patch("apiKeys", key._id, {
+          revokedAt: now,
+          status: "revoked",
+        });
         revokedCount++;
       }
     }
+    // eslint-disable-next-line perfectionist/sort-objects -- log field order is visible in Convex logs; keep main's order
     log.info("key.bulk_revoked", { ownerId, tag, revokedCount });
     return { revokedCount };
   },
+  returns: v.object({ revokedCount: v.number() }),
 });
 
 const MIN_GRACE_PERIOD_MS = 60_000;
 const MAX_GRACE_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_GRACE_PERIOD_MS = 3_600_000;
+
+/** Throws unless `key` may be rotated at `now`. */
+function requireRotatable(key: Doc<"apiKeys">, now: number): void {
+  if (TERMINAL_STATUSES.has(key.status)) {
+    throw new Error("cannot rotate a terminal key");
+  }
+  if (key.status !== "active") {
+    throw new Error("can only rotate active keys");
+  }
+  if (key.remaining !== undefined) {
+    throw new Error("cannot rotate finite-use keys");
+  }
+  if (key.expiresAt !== undefined && key.expiresAt <= now) {
+    throw new Error("cannot rotate an expired key");
+  }
+}
+
+/** When the old key stops working: `now + gracePeriodMs`, capped at its expiry. */
+function gracePeriodEndFor(
+  key: Doc<"apiKeys">,
+  now: number,
+  gracePeriodMs: number,
+): number {
+  // Written so NaN fails the range check instead of slipping past it.
+  if (!(
+    gracePeriodMs >= MIN_GRACE_PERIOD_MS && gracePeriodMs <= MAX_GRACE_PERIOD_MS
+  )) {
+    throw new Error(
+      `gracePeriodMs must be between ${MIN_GRACE_PERIOD_MS} (60s) and ${MAX_GRACE_PERIOD_MS} (30 days)`,
+    );
+  }
+  return Math.min(
+    now + gracePeriodMs,
+    key.expiresAt ?? Number.POSITIVE_INFINITY,
+  );
+}
+
+/** Inserts the active key that replaces `oldKey`, with a new secret. */
+async function insertReplacement(
+  db: DatabaseWriter,
+  oldKey: Doc<"apiKeys">,
+): Promise<{ newKeyId: Id<"apiKeys">; rawKey: string }> {
+  const { hash, lookupPrefix, rawKey } = await mintKey(
+    oldKey.keyPrefix,
+    oldKey.type,
+    oldKey.env,
+  );
+  const newKeyId = await db.insert("apiKeys", {
+    env: oldKey.env,
+    hash,
+    keyPrefix: oldKey.keyPrefix,
+    lookupPrefix,
+    name: oldKey.name,
+    ownerId: oldKey.ownerId,
+    rotatedFromId: oldKey._id,
+    scopes: oldKey.scopes,
+    status: "active",
+    tags: oldKey.tags,
+    type: oldKey.type,
+    ...(oldKey.expiresAt === undefined ? {} : { expiresAt: oldKey.expiresAt }),
+    ...(oldKey.metadata === undefined ? {} : { metadata: oldKey.metadata }),
+  });
+  return { newKeyId, rawKey };
+}
 
 export const rotate = mutation({
   args: {
+    gracePeriodMs: v.optional(v.number()),
     keyId: v.id("apiKeys"),
     ownerId: v.string(),
-    gracePeriodMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const oldKey = await requireOwnedKey(ctx.db, args.keyId, args.ownerId);
+    const now = Date.now();
+    requireRotatable(oldKey, now);
+    const gracePeriodEnd = gracePeriodEndFor(
+      oldKey,
+      now,
+      args.gracePeriodMs ?? DEFAULT_GRACE_PERIOD_MS,
+    );
+    await ctx.db.patch("apiKeys", args.keyId, {
+      gracePeriodEnd,
+      status: "rotating",
+    });
+
+    const { newKeyId, rawKey } = await insertReplacement(ctx.db, oldKey);
+    log.info("key.rotated", {
+      keyId: args.keyId,
+      newKeyId,
+      ownerId: oldKey.ownerId,
+    });
+    return { newKey: rawKey, newKeyId, oldKeyExpiresAt: gracePeriodEnd };
   },
   returns: v.object({
-    newKeyId: v.id("apiKeys"),
     newKey: v.string(),
+    newKeyId: v.id("apiKeys"),
     oldKeyExpiresAt: v.number(),
   }),
-  handler: async (ctx, args) => {
-    const oldKey = await ctx.db.get("apiKeys", args.keyId);
-    if (!oldKey) {
-      throw new Error("key not found");
-    }
-    if (oldKey.ownerId !== args.ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
-    if (TERMINAL_STATUSES.has(oldKey.status as KeyStatus)) {
-      throw new Error("cannot rotate a terminal key");
-    }
-    if (oldKey.status !== "active") {
-      throw new Error("can only rotate active keys");
-    }
-    if (oldKey.remaining !== undefined) {
-      throw new Error("cannot rotate finite-use keys");
-    }
-
-    const now = Date.now();
-    if (oldKey.expiresAt !== undefined && oldKey.expiresAt <= now) {
-      throw new Error("cannot rotate an expired key");
-    }
-
-    const gracePeriodMs = args.gracePeriodMs ?? 3600000;
-    // Written so NaN fails the range check instead of slipping past it.
-    if (!(gracePeriodMs >= MIN_GRACE_PERIOD_MS && gracePeriodMs <= MAX_GRACE_PERIOD_MS)) {
-      throw new Error(
-        `gracePeriodMs must be between ${MIN_GRACE_PERIOD_MS} (60s) and ${MAX_GRACE_PERIOD_MS} (30 days)`,
-      );
-    }
-
-    const gracePeriodEnd = Math.min(
-      now + gracePeriodMs,
-      oldKey.expiresAt ?? Number.POSITIVE_INFINITY,
-    );
-
-    await ctx.db.patch("apiKeys", args.keyId, {
-      status: "rotating",
-      gracePeriodEnd,
-    });
-
-    const typeShort = oldKey.type === "publishable" ? "pub" : "secret";
-    const lookupPrefix = generateRandomHex(8);
-    const secretHex = generateRandomHex(64);
-    const rawKey = [
-      oldKey.keyPrefix,
-      typeShort,
-      oldKey.env,
-      lookupPrefix,
-      secretHex,
-    ].join(KEY_PREFIX_SEPARATOR);
-    const hash = await sha256Hex(rawKey);
-
-    const newKeyId = await ctx.db.insert("apiKeys", {
-      hash,
-      lookupPrefix,
-      keyPrefix: oldKey.keyPrefix,
-      type: oldKey.type,
-      env: oldKey.env,
-      ownerId: oldKey.ownerId,
-      name: oldKey.name,
-      scopes: oldKey.scopes,
-      tags: oldKey.tags,
-      status: "active",
-      metadata: oldKey.metadata,
-      remaining: oldKey.remaining,
-      expiresAt: oldKey.expiresAt,
-      rotatedFromId: args.keyId,
-    });
-
-    log.info("key.rotated", { keyId: args.keyId, newKeyId, ownerId: oldKey.ownerId });
-    return { newKeyId, newKey: rawKey, oldKeyExpiresAt: gracePeriodEnd };
-  },
 });
 
 export const update = mutation({
   args: {
     keyId: v.id("apiKeys"),
-    ownerId: v.string(),
+    metadata: v.optional(jsonValue),
     name: v.optional(v.string()),
+    ownerId: v.string(),
     scopes: v.optional(v.array(v.string())),
     tags: v.optional(v.array(v.string())),
-    metadata: v.optional(jsonValue),
   },
-  returns: v.null(),
   handler: async (ctx, { keyId, ownerId, ...updates }) => {
-    const key = await ctx.db.get("apiKeys", keyId);
-    if (!key) {
-      throw new Error("key not found");
-    }
-    if (key.ownerId !== ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
-    if (TERMINAL_STATUSES.has(key.status as KeyStatus)) {
+    const key = await requireOwnedKey(ctx.db, keyId, ownerId);
+    if (TERMINAL_STATUSES.has(key.status)) {
       throw new Error("cannot update terminal key");
     }
     if (updates.name !== undefined) {
@@ -401,9 +494,9 @@ export const update = mutation({
     if (updates.tags) {
       validateTags(updates.tags);
     }
-    validateSizeLimits({ metadata: updates.metadata, scopes: updates.scopes, tags: updates.tags, name: updates.name });
+    validateSizeLimits(updates);
 
-    const patch: Record<string, unknown> = {};
+    const patch: Partial<Doc<"apiKeys">> = {};
     if (updates.name !== undefined) patch.name = updates.name;
     if (updates.scopes !== undefined) patch.scopes = updates.scopes;
     if (updates.tags !== undefined) patch.tags = updates.tags;
@@ -411,11 +504,13 @@ export const update = mutation({
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch("apiKeys", keyId, patch);
+      // eslint-disable-next-line perfectionist/sort-objects -- log field order is visible in Convex logs; keep main's order
       log.info("key.updated", { keyId, ownerId, fields: Object.keys(patch) });
     }
 
     return null;
   },
+  returns: v.null(),
 });
 
 export const disable = mutation({
@@ -423,15 +518,8 @@ export const disable = mutation({
     keyId: v.id("apiKeys"),
     ownerId: v.string(),
   },
-  returns: v.null(),
   handler: async (ctx, { keyId, ownerId }) => {
-    const key = await ctx.db.get("apiKeys", keyId);
-    if (!key) {
-      throw new Error("key not found");
-    }
-    if (key.ownerId !== ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
+    const key = await requireOwnedKey(ctx.db, keyId, ownerId);
     if (key.status === "disabled") {
       return null;
     }
@@ -442,6 +530,7 @@ export const disable = mutation({
     log.info("key.disabled", { keyId, ownerId });
     return null;
   },
+  returns: v.null(),
 });
 
 export const enable = mutation({
@@ -449,15 +538,8 @@ export const enable = mutation({
     keyId: v.id("apiKeys"),
     ownerId: v.string(),
   },
-  returns: v.null(),
   handler: async (ctx, { keyId, ownerId }) => {
-    const key = await ctx.db.get("apiKeys", keyId);
-    if (!key) {
-      throw new Error("key not found");
-    }
-    if (key.ownerId !== ownerId) {
-      throw new Error("unauthorized: key does not belong to owner");
-    }
+    const key = await requireOwnedKey(ctx.db, keyId, ownerId);
     if (key.status === "active") {
       return null;
     }
@@ -468,7 +550,14 @@ export const enable = mutation({
     log.info("key.enabled", { keyId, ownerId });
     return null;
   },
+  returns: v.null(),
 });
+
+function requirePositiveFinite(name: string, value: number | undefined): void {
+  if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
+    throw new Error(`${name} must be > 0 (finite number)`);
+  }
+}
 
 export const configure = mutation({
   // Both values are stored but not applied yet (issue #35 tracks an expired-key sweep).
@@ -476,27 +565,25 @@ export const configure = mutation({
     cleanupIntervalMs: v.optional(v.number()),
     defaultExpiryMs: v.optional(v.number()),
   },
-  returns: v.null(),
   handler: async (ctx, args) => {
-    if (args.cleanupIntervalMs !== undefined && !(Number.isFinite(args.cleanupIntervalMs) && args.cleanupIntervalMs > 0)) {
-      throw new Error("cleanupIntervalMs must be > 0 (finite number)");
-    }
-    if (args.defaultExpiryMs !== undefined && !(Number.isFinite(args.defaultExpiryMs) && args.defaultExpiryMs > 0)) {
-      throw new Error("defaultExpiryMs must be > 0 (finite number)");
-    }
+    requirePositiveFinite("cleanupIntervalMs", args.cleanupIntervalMs);
+    requirePositiveFinite("defaultExpiryMs", args.defaultExpiryMs);
 
     const existing = await ctx.db.query("config").first();
     const oldValues = existing
-      ? { cleanupIntervalMs: existing.cleanupIntervalMs, defaultExpiryMs: existing.defaultExpiryMs }
+      ? {
+          cleanupIntervalMs: existing.cleanupIntervalMs,
+          defaultExpiryMs: existing.defaultExpiryMs,
+        }
       : {};
 
-    if (existing) {
-      await ctx.db.patch("config", existing._id, args);
-    } else {
-      await ctx.db.insert("config", args);
-    }
+    await (existing
+      ? ctx.db.patch("config", existing._id, args)
+      : ctx.db.insert("config", args));
 
+    // eslint-disable-next-line perfectionist/sort-objects -- log field order is visible in Convex logs; keep main's order
     log.info("config.updated", { old: oldValues, new: args });
     return null;
   },
+  returns: v.null(),
 });

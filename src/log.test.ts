@@ -1,9 +1,14 @@
-import { expect, test, describe, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
 import { createLogger } from "./log.js";
+
+function silence(): void {
+  // Keep the test output clean.
+}
 
 describe("createLogger", () => {
   test("info logs with scope prefix", () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "log").mockImplementation(silence);
     const log = createLogger("test");
     log.info("hello", { key: "value" });
     expect(spy).toHaveBeenCalledWith("[test]", "hello", { key: "value" });
@@ -11,7 +16,7 @@ describe("createLogger", () => {
   });
 
   test("info logs without data", () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "log").mockImplementation(silence);
     const log = createLogger("test");
     log.info("hello");
     expect(spy).toHaveBeenCalledWith("[test]", "hello", "");
@@ -19,7 +24,7 @@ describe("createLogger", () => {
   });
 
   test("warn logs with scope prefix", () => {
-    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "warn").mockImplementation(silence);
     const log = createLogger("test");
     log.warn("warning", { detail: 1 });
     expect(spy).toHaveBeenCalledWith("[test]", "warning", { detail: 1 });
@@ -27,7 +32,7 @@ describe("createLogger", () => {
   });
 
   test("warn logs without data", () => {
-    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "warn").mockImplementation(silence);
     const log = createLogger("test");
     log.warn("warning");
     expect(spy).toHaveBeenCalledWith("[test]", "warning", "");
@@ -35,7 +40,7 @@ describe("createLogger", () => {
   });
 
   test("error logs with scope prefix", () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "error").mockImplementation(silence);
     const log = createLogger("test");
     log.error("oops", { code: 500 });
     expect(spy).toHaveBeenCalledWith("[test]", "oops", { code: 500 });
@@ -43,7 +48,7 @@ describe("createLogger", () => {
   });
 
   test("error logs without data", () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = vi.spyOn(console, "error").mockImplementation(silence);
     const log = createLogger("test");
     log.error("oops");
     expect(spy).toHaveBeenCalledWith("[test]", "oops", "");

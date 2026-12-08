@@ -1,14 +1,24 @@
 /// <reference types="vite/client" />
-import { assert, expect, test, describe, vi, beforeEach, afterEach } from "vitest";
+import shardedCounterTest from "@convex-dev/sharded-counter/test";
 import { convexTest } from "convex-test";
-import { api, components } from "./_generated/api.js";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
+
 import { ApiKeys } from "../../src/client/index.js";
 import testSupport, { register } from "../../src/test.js";
-import shardedCounterTest from "@convex-dev/sharded-counter/test";
+
+import { api, components } from "./_generated/api.js";
 
 const modules = import.meta.glob("./**/*.ts");
 
-const HOUR = 3600000;
+const HOUR = 3_600_000;
 
 test("published test support exposes registration assets", () => {
   expect(testSupport.register).toBe(register);
@@ -17,7 +27,7 @@ test("published test support exposes registration assets", () => {
 });
 
 function setup() {
-  const t = convexTest(undefined!, modules);
+  const t = convexTest(undefined, modules);
   register(t, "apiKeys");
   shardedCounterTest.register(t, "apiKeys/shardedCounter");
   return t;
@@ -28,16 +38,16 @@ function setup() {
 describe("create", () => {
   test("creates a secret key with all options", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
+      env: "live",
+      expiresAt: Date.now() + HOUR,
+      metadata: { plan: "enterprise" },
       name: "Full Options",
       ownerId: "org_1",
-      type: "secret",
+      remaining: 1000,
       scopes: ["read:users", "write:orders"],
       tags: ["sdk", "v2"],
-      env: "live",
-      metadata: { plan: "enterprise" },
-      remaining: 1000,
-      expiresAt: Date.now() + HOUR,
+      type: "secret",
     });
     expect(created.key).toContain("myapp_secret_live_");
     expect(created.keyId).toBeDefined();
@@ -45,7 +55,7 @@ describe("create", () => {
 
   test("creates a publishable key via defaultType", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createPubKey, {
+    const created = await t.mutation(api.mutations.createPubKey, {
       name: "Pub Key",
       ownerId: "org_1",
     });
@@ -55,10 +65,10 @@ describe("create", () => {
   test("rejects expiresAt in the past", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
+        expiresAt: Date.now() - 1000,
         name: "Expired",
         ownerId: "org_1",
-        expiresAt: Date.now() - 1000,
       }),
     ).rejects.toThrow("expiresAt must be in the future");
   });
@@ -66,7 +76,7 @@ describe("create", () => {
   test("rejects remaining <= 0", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
         name: "Zero",
         ownerId: "org_1",
         remaining: 0,
@@ -77,7 +87,7 @@ describe("create", () => {
   test("rejects invalid tags", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
         name: "Bad Tags",
         ownerId: "org_1",
         tags: ["valid", "-invalid"],
@@ -87,7 +97,7 @@ describe("create", () => {
 
   test("creates key with default prefix (vk) and default type (secret)", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createDefaultKey, {
+    const created = await t.mutation(api.mutations.createDefaultKey, {
       name: "Default Config",
       ownerId: "org_1",
     });
@@ -105,13 +115,17 @@ describe("create", () => {
 
 describe("test helper and client config", () => {
   test("register(t) mounts the component as apiKeys by default", async () => {
-    const t = convexTest(undefined!, modules);
+    const t = convexTest(undefined, modules);
     register(t);
     shardedCounterTest.register(t, "apiKeys/shardedCounter");
     expect(
-      await t.run((ctx) => ctx.runQuery(components.apiKeys.queries.list, { ownerId: "org_1" })),
+      await t.run((ctx) =>
+        ctx.runQuery(components.apiKeys.queries.list, { ownerId: "org_1" }),
+      ),
     ).toEqual([]);
-    expect(await t.query(api.example.listKeys, { ownerId: "org_1" })).toEqual([]);
+    expect(await t.query(api.queries.listKeys, { ownerId: "org_1" })).toEqual(
+      [],
+    );
   });
 
   test("a client prefix with an underscore makes create throw Invalid keyPrefix", async () => {
@@ -130,15 +144,15 @@ describe("test helper and client config", () => {
 describe("validate", () => {
   test("validates a valid key and returns metadata", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
+      env: "live",
+      metadata: { level: 1 },
       name: "Valid Key",
       ownerId: "org_1",
       scopes: ["read"],
       tags: ["test"],
-      env: "live",
-      metadata: { level: 1 },
     });
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: created.key,
     });
     assert(result.valid);
@@ -152,135 +166,157 @@ describe("validate", () => {
 
   test("rejects malformed key (wrong segment count)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "not_a_valid_key",
     });
-    expect(result).toEqual({ valid: false, reason: "malformed" });
+    expect(result).toEqual({ reason: "malformed", valid: false });
   });
 
   test("rejects malformed key (bad type segment)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "pre_badtype_live_12345678_" + "a".repeat(64),
     });
-    expect(result).toEqual({ valid: false, reason: "malformed" });
+    expect(result).toEqual({ reason: "malformed", valid: false });
   });
 
   test("rejects malformed key (wrong lookupPrefix length)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "pre_secret_live_short_" + "a".repeat(64),
     });
-    expect(result).toEqual({ valid: false, reason: "malformed" });
+    expect(result).toEqual({ reason: "malformed", valid: false });
   });
 
   test("rejects malformed key (wrong secret length)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "pre_secret_live_12345678_tooshort",
     });
-    expect(result).toEqual({ valid: false, reason: "malformed" });
+    expect(result).toEqual({ reason: "malformed", valid: false });
   });
 
   test("rejects key with unknown lookupPrefix (not_found)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "myapp_secret_live_zzzzzzzz_" + "f".repeat(64),
     });
-    expect(result).toEqual({ valid: false, reason: "not_found" });
+    expect(result).toEqual({ reason: "not_found", valid: false });
   });
 
   test("rejects key with correct lookupPrefix but wrong hash (not_found)", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Hash Mismatch",
       ownerId: "org_1",
     });
     // Extract the lookupPrefix from the real key, but swap the secret
     const parts = created.key.split("_");
-    const fakeKey = [parts[0], parts[1], parts[2], parts[3], "b".repeat(64)].join("_");
-    const result = await t.mutation(api.example.validateKey, { key: fakeKey });
-    expect(result).toEqual({ valid: false, reason: "not_found" });
+    const fakeKey = [
+      parts[0],
+      parts[1],
+      parts[2],
+      parts[3],
+      "b".repeat(64),
+    ].join("_");
+    const result = await t.mutation(api.mutations.validateKey, {
+      key: fakeKey,
+    });
+    expect(result).toEqual({ reason: "not_found", valid: false });
   });
 
   test("rejects revoked key", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Revoke Me",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_1" });
-    const result = await t.mutation(api.example.validateKey, {
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
+    const result = await t.mutation(api.mutations.validateKey, {
       key: created.key,
     });
-    expect(result).toEqual({ valid: false, reason: "revoked" });
+    expect(result).toEqual({ reason: "revoked", valid: false });
   });
 
   test("rejects disabled key", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Disable Me",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
-    const result = await t.mutation(api.example.validateKey, {
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
+    const result = await t.mutation(api.mutations.validateKey, {
       key: created.key,
     });
-    expect(result).toEqual({ valid: false, reason: "disabled" });
+    expect(result).toEqual({ reason: "disabled", valid: false });
   });
 });
 
 // ─── expiry ──────────────────────────────────────────────────────
 
 describe("expiry", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   test("rejects expired key", async () => {
     const t = setup();
     const now = Date.now();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
+      expiresAt: now + HOUR,
       name: "Expiring",
       ownerId: "org_1",
-      expiresAt: now + HOUR,
     });
 
     // Valid before expiry
-    let result = await t.mutation(api.example.validateKey, { key: created.key });
+    let result = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     expect(result.valid).toBe(true);
 
     // Advance past expiry
     vi.advanceTimersByTime(HOUR + 1);
 
-    result = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(result).toEqual({ valid: false, reason: "expired" });
+    result = await t.mutation(api.mutations.validateKey, { key: created.key });
+    expect(result).toEqual({ reason: "expired", valid: false });
   });
 
   test("grace period expiry after rotation", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Rotate Grace",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.rotateKey, {
+    await t.mutation(api.mutations.rotateKey, {
+      gracePeriodMs: HOUR,
       keyId: created.keyId,
       ownerId: "org_1",
-      gracePeriodMs: HOUR,
     });
 
     // Old key valid during grace period
-    let result = await t.mutation(api.example.validateKey, { key: created.key });
+    let result = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     expect(result.valid).toBe(true);
 
     // Advance past grace period
     vi.advanceTimersByTime(HOUR + 1);
 
-    result = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(result).toEqual({ valid: false, reason: "expired" });
+    result = await t.mutation(api.mutations.validateKey, { key: created.key });
+    expect(result).toEqual({ reason: "expired", valid: false });
 
     // Persisted terminal state must remain terminal on every later validation.
-    result = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(result).toEqual({ valid: false, reason: "expired" });
+    result = await t.mutation(api.mutations.validateKey, { key: created.key });
+    expect(result).toEqual({ reason: "expired", valid: false });
   });
 });
 
@@ -289,43 +325,55 @@ describe("expiry", () => {
 describe("finite-use keys", () => {
   test("remaining counter decrements on each validate", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "3-use token",
       ownerId: "org_1",
       remaining: 3,
     });
 
-    const r1 = await t.mutation(api.example.validateKey, { key: created.key });
+    const r1 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     assert(r1.valid);
     expect(r1.remaining).toBe(2);
 
-    const r2 = await t.mutation(api.example.validateKey, { key: created.key });
+    const r2 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     assert(r2.valid);
     expect(r2.remaining).toBe(1);
 
-    const r3 = await t.mutation(api.example.validateKey, { key: created.key });
+    const r3 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     assert(r3.valid);
     expect(r3.remaining).toBe(0);
 
     // 4th use: exhausted
-    const r4 = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(r4).toEqual({ valid: false, reason: "exhausted" });
+    const r4 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
+    expect(r4).toEqual({ reason: "exhausted", valid: false });
   });
 
   test("one-time token exhausts after single use", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "One-time",
       ownerId: "org_1",
       remaining: 1,
     });
 
-    const r1 = await t.mutation(api.example.validateKey, { key: created.key });
+    const r1 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
     assert(r1.valid);
     expect(r1.remaining).toBe(0);
 
-    const r2 = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(r2).toEqual({ valid: false, reason: "exhausted" });
+    const r2 = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
+    expect(r2).toEqual({ reason: "exhausted", valid: false });
   });
 });
 
@@ -334,62 +382,91 @@ describe("finite-use keys", () => {
 describe("disable / enable", () => {
   test("disable then enable restores validation", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Toggle",
       ownerId: "org_1",
     });
 
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
-    let result = await t.mutation(api.example.validateKey, { key: created.key });
-    expect(result).toEqual({ valid: false, reason: "disabled" });
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
+    let result = await t.mutation(api.mutations.validateKey, {
+      key: created.key,
+    });
+    expect(result).toEqual({ reason: "disabled", valid: false });
 
-    await t.mutation(api.example.enableKey, { keyId: created.keyId, ownerId: "org_1" });
-    result = await t.mutation(api.example.validateKey, { key: created.key });
+    await t.mutation(api.mutations.enableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
+    result = await t.mutation(api.mutations.validateKey, { key: created.key });
     expect(result.valid).toBe(true);
   });
 
   test("disable already disabled key is idempotent", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Already Disabled",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     // Second disable should not throw
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
   });
 
   test("enable already active key is idempotent", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Already Active",
       ownerId: "org_1",
     });
     // Enable when already active should not throw
-    await t.mutation(api.example.enableKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.enableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
   });
 
   test("disable non-active key throws", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Revoked",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     await expect(
-      t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" }),
+      t.mutation(api.mutations.disableKey, {
+        keyId: created.keyId,
+        ownerId: "org_1",
+      }),
     ).rejects.toThrow("can only disable active keys");
   });
 
   test("enable non-disabled key throws", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Revoked",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     await expect(
-      t.mutation(api.example.enableKey, { keyId: created.keyId, ownerId: "org_1" }),
+      t.mutation(api.mutations.enableKey, {
+        keyId: created.keyId,
+        ownerId: "org_1",
+      }),
     ).rejects.toThrow("can only enable disabled keys");
   });
 });
@@ -399,23 +476,23 @@ describe("disable / enable", () => {
 describe("update", () => {
   test("updates name, scopes, tags, metadata", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Original",
       ownerId: "org_1",
       scopes: ["read"],
       tags: ["v1"],
     });
 
-    await t.mutation(api.example.updateKey, {
+    await t.mutation(api.mutations.updateKey, {
       keyId: created.keyId,
-      ownerId: "org_1",
+      metadata: { updated: true },
       name: "Renamed",
+      ownerId: "org_1",
       scopes: ["read", "write"],
       tags: ["v2"],
-      metadata: { updated: true },
     });
 
-    const keys = await t.query(api.example.listKeys, { ownerId: "org_1" });
+    const keys = await t.query(api.queries.listKeys, { ownerId: "org_1" });
     const key = keys.find((k: { keyId: string }) => k.keyId === created.keyId);
     expect(key?.name).toBe("Renamed");
     expect(key?.scopes).toEqual(["read", "write"]);
@@ -425,38 +502,44 @@ describe("update", () => {
 
   test("update with no changes is a no-op", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "No-Op",
       ownerId: "org_1",
     });
     // Should not throw
-    await t.mutation(api.example.updateKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.updateKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
   });
 
   test("update terminal key throws", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Terminal",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     await expect(
-      t.mutation(api.example.updateKey, {
+      t.mutation(api.mutations.updateKey, {
         keyId: created.keyId,
-        ownerId: "org_1",
         name: "Can't",
+        ownerId: "org_1",
       }),
     ).rejects.toThrow("cannot update terminal key");
   });
 
   test("update with invalid tags throws", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Bad Tags",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.updateKey, {
+      t.mutation(api.mutations.updateKey, {
         keyId: created.keyId,
         ownerId: "org_1",
         tags: ["-nope"],
@@ -470,16 +553,16 @@ describe("update", () => {
 describe("revoke", () => {
   test("revoking already revoked key is idempotent", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Double Revoke",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, {
+    await t.mutation(api.mutations.revokeKey, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
     // Second revoke should not throw
-    await t.mutation(api.example.revokeKey, {
+    await t.mutation(api.mutations.revokeKey, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
@@ -491,29 +574,29 @@ describe("revoke", () => {
 describe("revokeByTag", () => {
   test("bulk revokes keys matching tag", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Key A",
       ownerId: "org_1",
       tags: ["compromised"],
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Key B",
       ownerId: "org_1",
       tags: ["compromised"],
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Key C",
       ownerId: "org_1",
       tags: ["safe"],
     });
 
-    const result = await t.mutation(api.example.revokeByTag, {
+    const result = await t.mutation(api.mutations.revokeByTag, {
       ownerId: "org_1",
       tag: "compromised",
     });
     expect(result.revokedCount).toBe(2);
 
-    const active = await t.query(api.example.listKeys, {
+    const active = await t.query(api.queries.listKeys, {
       ownerId: "org_1",
       status: "active",
     });
@@ -523,12 +606,12 @@ describe("revokeByTag", () => {
 
   test("revokeByTag with no matches returns 0", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "No Match",
       ownerId: "org_1",
       tags: ["safe"],
     });
-    const result = await t.mutation(api.example.revokeByTag, {
+    const result = await t.mutation(api.mutations.revokeByTag, {
       ownerId: "org_1",
       tag: "nonexistent",
     });
@@ -541,28 +624,28 @@ describe("revokeByTag", () => {
 describe("rotate", () => {
   test("rotated key validates and old key enters grace period", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Rotate Me",
       ownerId: "org_1",
     });
 
-    const rotated = await t.mutation(api.example.rotateKey, {
+    const rotated = await t.mutation(api.mutations.rotateKey, {
+      gracePeriodMs: HOUR,
       keyId: created.keyId,
       ownerId: "org_1",
-      gracePeriodMs: HOUR,
     });
 
     expect(rotated.newKey).toBeDefined();
     expect(rotated.newKeyId).toBeDefined();
 
     // New key validates
-    const newResult = await t.mutation(api.example.validateKey, {
+    const newResult = await t.mutation(api.mutations.validateKey, {
       key: rotated.newKey,
     });
     expect(newResult.valid).toBe(true);
 
     // Old key still valid during grace period
-    const oldResult = await t.mutation(api.example.validateKey, {
+    const oldResult = await t.mutation(api.mutations.validateKey, {
       key: created.key,
     });
     expect(oldResult.valid).toBe(true);
@@ -570,12 +653,12 @@ describe("rotate", () => {
 
   test("rotates publishable keys with the publishable key shape", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Publishable",
       ownerId: "org_1",
       type: "publishable",
     });
-    const rotated = await t.mutation(api.example.rotateKey, {
+    const rotated = await t.mutation(api.mutations.rotateKey, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
@@ -584,13 +667,13 @@ describe("rotate", () => {
 
   test("rotated key preserves env (regression: was hardcoded to live)", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
+      env: "test",
       name: "Test Env",
       ownerId: "org_1",
-      env: "test",
     });
 
-    const rotated = await t.mutation(api.example.rotateKey, {
+    const rotated = await t.mutation(api.mutations.rotateKey, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
@@ -598,7 +681,7 @@ describe("rotate", () => {
     expect(rotated.newKey).toContain("_test_");
     expect(rotated.newKey).not.toContain("_live_");
 
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: rotated.newKey,
     });
     expect(result.valid).toBe(true);
@@ -606,31 +689,31 @@ describe("rotate", () => {
 
   test("cannot rotate a disabled or already-rotating key", async () => {
     const t = setup();
-    const disabled = await t.mutation(api.example.createKey, {
+    const disabled = await t.mutation(api.mutations.createKey, {
       name: "Disabled",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.disableKey, {
+    await t.mutation(api.mutations.disableKey, {
       keyId: disabled.keyId,
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.rotateKey, {
+      t.mutation(api.mutations.rotateKey, {
         keyId: disabled.keyId,
         ownerId: "org_1",
       }),
     ).rejects.toThrow("can only rotate active keys");
 
-    const rotating = await t.mutation(api.example.createKey, {
+    const rotating = await t.mutation(api.mutations.createKey, {
       name: "Rotating",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.rotateKey, {
+    await t.mutation(api.mutations.rotateKey, {
       keyId: rotating.keyId,
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.rotateKey, {
+      t.mutation(api.mutations.rotateKey, {
         keyId: rotating.keyId,
         ownerId: "org_1",
       }),
@@ -639,13 +722,13 @@ describe("rotate", () => {
 
   test("cannot rotate a finite-use key because it would duplicate quota", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Finite",
       ownerId: "org_1",
       remaining: 3,
     });
     await expect(
-      t.mutation(api.example.rotateKey, {
+      t.mutation(api.mutations.rotateKey, {
         keyId: created.keyId,
         ownerId: "org_1",
       }),
@@ -657,15 +740,15 @@ describe("rotate", () => {
     try {
       vi.setSystemTime(0);
       const t = setup();
-      const created = await t.mutation(api.example.createKey, {
+      const created = await t.mutation(api.mutations.createKey, {
+        expiresAt: 2 * 60_000,
         name: "Expiring",
         ownerId: "org_1",
-        expiresAt: 2 * 60_000,
       });
-      const rotated = await t.mutation(api.example.rotateKey, {
+      const rotated = await t.mutation(api.mutations.rotateKey, {
+        gracePeriodMs: HOUR,
         keyId: created.keyId,
         ownerId: "org_1",
-        gracePeriodMs: HOUR,
       });
       expect(rotated.oldKeyExpiresAt).toBe(2 * 60_000);
     } finally {
@@ -678,14 +761,14 @@ describe("rotate", () => {
     try {
       vi.setSystemTime(0);
       const t = setup();
-      const created = await t.mutation(api.example.createKey, {
+      const created = await t.mutation(api.mutations.createKey, {
+        expiresAt: 2 * 60_000,
         name: "Expired before rotation",
         ownerId: "org_1",
-        expiresAt: 2 * 60_000,
       });
       vi.advanceTimersByTime(2 * 60_000);
       await expect(
-        t.mutation(api.example.rotateKey, {
+        t.mutation(api.mutations.rotateKey, {
           keyId: created.keyId,
           ownerId: "org_1",
         }),
@@ -697,13 +780,19 @@ describe("rotate", () => {
 
   test("cannot rotate a revoked key", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Revoked",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     await expect(
-      t.mutation(api.example.rotateKey, { keyId: created.keyId, ownerId: "org_1" }),
+      t.mutation(api.mutations.rotateKey, {
+        keyId: created.keyId,
+        ownerId: "org_1",
+      }),
     ).rejects.toThrow("cannot rotate a terminal key");
   });
 });
@@ -713,39 +802,39 @@ describe("rotate", () => {
 describe("list", () => {
   test("lists keys by owner", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Key A",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Key B",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Other",
       ownerId: "org_2",
     });
 
-    const keys = await t.query(api.example.listKeys, { ownerId: "org_1" });
+    const keys = await t.query(api.queries.listKeys, { ownerId: "org_1" });
     expect(keys.length).toBe(2);
   });
 
   test("filters by env", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
+      env: "live",
       name: "Live",
       ownerId: "org_1",
-      env: "live",
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
+      env: "test",
       name: "Test",
       ownerId: "org_1",
-      env: "test",
     });
 
-    const live = await t.query(api.example.listKeys, {
-      ownerId: "org_1",
+    const live = await t.query(api.queries.listKeys, {
       env: "live",
+      ownerId: "org_1",
     });
     expect(live.length).toBe(1);
     expect(live[0]?.env).toBe("live");
@@ -753,21 +842,24 @@ describe("list", () => {
 
   test("filters by env and status", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
+      env: "live",
       name: "Active Live",
       ownerId: "org_1",
-      env: "live",
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
+      env: "live",
       name: "Active Live 2",
       ownerId: "org_1",
-      env: "live",
     });
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
-
-    const active = await t.query(api.example.listKeys, {
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
       ownerId: "org_1",
+    });
+
+    const active = await t.query(api.queries.listKeys, {
       env: "live",
+      ownerId: "org_1",
       status: "active",
     });
     expect(active.length).toBe(1);
@@ -775,17 +867,20 @@ describe("list", () => {
 
   test("filters by status only", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Active",
       ownerId: "org_1",
     });
-    const toRevoke = await t.mutation(api.example.createKey, {
+    const toRevoke = await t.mutation(api.mutations.createKey, {
       name: "Revoked",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.revokeKey, { keyId: toRevoke.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.revokeKey, {
+      keyId: toRevoke.keyId,
+      ownerId: "org_1",
+    });
 
-    const active = await t.query(api.example.listKeys, {
+    const active = await t.query(api.queries.listKeys, {
       ownerId: "org_1",
       status: "active",
     });
@@ -798,18 +893,18 @@ describe("list", () => {
 describe("listByTag", () => {
   test("lists keys matching a specific tag", async () => {
     const t = setup();
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "SDK Key",
       ownerId: "org_1",
       tags: ["sdk", "v2"],
     });
-    await t.mutation(api.example.createKey, {
+    await t.mutation(api.mutations.createKey, {
       name: "Admin Key",
       ownerId: "org_1",
       tags: ["admin"],
     });
 
-    const sdkKeys = await t.query(api.example.listByTag, {
+    const sdkKeys = await t.query(api.queries.listByTag, {
       ownerId: "org_1",
       tag: "sdk",
     });
@@ -823,10 +918,18 @@ describe("listByTag", () => {
 describe("matchStatus", () => {
   test("reads the stored status through the client without counting usage", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, { name: "Status", ownerId: "org_1" });
-    expect(await t.query(api.example.matchStatus, { key: created.key })).toBe("active");
-    expect(await t.query(api.example.matchStatus, { key: "nope" })).toBeNull();
-    const usage = await t.query(api.example.getUsage, { keyId: created.keyId, ownerId: "org_1" });
+    const created = await t.mutation(api.mutations.createKey, {
+      name: "Status",
+      ownerId: "org_1",
+    });
+    expect(await t.query(api.queries.matchStatus, { key: created.key })).toBe(
+      "active",
+    );
+    expect(await t.query(api.queries.matchStatus, { key: "nope" })).toBeNull();
+    const usage = await t.query(api.queries.getUsage, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     expect(usage.total).toBe(0);
   });
 });
@@ -836,16 +939,16 @@ describe("matchStatus", () => {
 describe("getUsage", () => {
   test("returns total usage count", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Usage Key",
       ownerId: "org_1",
     });
 
-    // Validate twice
-    await t.mutation(api.example.validateKey, { key: created.key });
-    await t.mutation(api.example.validateKey, { key: created.key });
+    // Two validations
+    await t.mutation(api.mutations.validateKey, { key: created.key });
+    await t.mutation(api.mutations.validateKey, { key: created.key });
 
-    const usage = await t.query(api.example.getUsage, {
+    const usage = await t.query(api.queries.getUsage, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
@@ -854,14 +957,14 @@ describe("getUsage", () => {
 
   test("returns remaining for finite-use keys", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Finite",
       ownerId: "org_1",
       remaining: 5,
     });
-    await t.mutation(api.example.validateKey, { key: created.key });
+    await t.mutation(api.mutations.validateKey, { key: created.key });
 
-    const usage = await t.query(api.example.getUsage, {
+    const usage = await t.query(api.queries.getUsage, {
       keyId: created.keyId,
       ownerId: "org_1",
     });
@@ -874,10 +977,10 @@ describe("getUsage", () => {
 describe("parseKeyString edge cases", () => {
   test("rejects key with empty segment (5 parts but one empty)", async () => {
     const t = setup();
-    const result = await t.mutation(api.example.validateKey, {
+    const result = await t.mutation(api.mutations.validateKey, {
       key: "pre__live_12345678_" + "a".repeat(64),
     });
-    expect(result).toEqual({ valid: false, reason: "malformed" });
+    expect(result).toEqual({ reason: "malformed", valid: false });
   });
 });
 
@@ -886,26 +989,26 @@ describe("parseKeyString edge cases", () => {
 describe("configure", () => {
   test("sets and updates configuration", async () => {
     const t = setup();
-    await t.mutation(api.example.configureKeys, {
-      cleanupIntervalMs: 3600000,
-      defaultExpiryMs: 86400000,
+    await t.mutation(api.mutations.configureKeys, {
+      cleanupIntervalMs: 3_600_000,
+      defaultExpiryMs: 86_400_000,
     });
-    await t.mutation(api.example.configureKeys, {
-      cleanupIntervalMs: 7200000,
+    await t.mutation(api.mutations.configureKeys, {
+      cleanupIntervalMs: 7_200_000,
     });
   });
 
   test("rejects negative cleanupIntervalMs", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.configureKeys, { cleanupIntervalMs: -1 }),
+      t.mutation(api.mutations.configureKeys, { cleanupIntervalMs: -1 }),
     ).rejects.toThrow("cleanupIntervalMs must be > 0");
   });
 
   test("rejects zero defaultExpiryMs", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.configureKeys, { defaultExpiryMs: 0 }),
+      t.mutation(api.mutations.configureKeys, { defaultExpiryMs: 0 }),
     ).rejects.toThrow("defaultExpiryMs must be > 0");
   });
 });
@@ -915,68 +1018,90 @@ describe("configure", () => {
 describe("auth boundary", () => {
   test("revoke rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.revokeKey, { keyId: created.keyId, ownerId: "org_2" }),
+      t.mutation(api.mutations.revokeKey, {
+        keyId: created.keyId,
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 
   test("disable rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_2" }),
+      t.mutation(api.mutations.disableKey, {
+        keyId: created.keyId,
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 
   test("enable rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
-    await t.mutation(api.example.disableKey, { keyId: created.keyId, ownerId: "org_1" });
+    await t.mutation(api.mutations.disableKey, {
+      keyId: created.keyId,
+      ownerId: "org_1",
+    });
     await expect(
-      t.mutation(api.example.enableKey, { keyId: created.keyId, ownerId: "org_2" }),
+      t.mutation(api.mutations.enableKey, {
+        keyId: created.keyId,
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 
   test("update rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.updateKey, { keyId: created.keyId, ownerId: "org_2", name: "Hacked" }),
+      t.mutation(api.mutations.updateKey, {
+        keyId: created.keyId,
+        name: "Hacked",
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 
   test("rotate rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.rotateKey, { keyId: created.keyId, ownerId: "org_2" }),
+      t.mutation(api.mutations.rotateKey, {
+        keyId: created.keyId,
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 
   test("getUsage rejects wrong ownerId", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Auth Test",
       ownerId: "org_1",
     });
     await expect(
-      t.query(api.example.getUsage, { keyId: created.keyId, ownerId: "org_2" }),
+      t.query(api.queries.getUsage, {
+        keyId: created.keyId,
+        ownerId: "org_2",
+      }),
     ).rejects.toThrow("unauthorized");
   });
 });
@@ -987,10 +1112,10 @@ describe("input validation", () => {
   test("rejects env with underscores", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
+        env: "live_test",
         name: "Bad Env",
         ownerId: "org_1",
-        env: "live_test",
       }),
     ).rejects.toThrow("Invalid env");
   });
@@ -998,19 +1123,19 @@ describe("input validation", () => {
   test("rejects metadata over 4KB", async () => {
     const t = setup();
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
+        metadata: { data: "x".repeat(5000) },
         name: "Big Meta",
         ownerId: "org_1",
-        metadata: { data: "x".repeat(5000) },
       }),
     ).rejects.toThrow("metadata must be <= 4096 bytes");
   });
 
   test("rejects more than 50 scopes", async () => {
     const t = setup();
-    const scopes = Array.from({ length: 51 }, (_, i) => `scope${i}`);
+    const scopes = Array.from({ length: 51 }, (_, index) => `scope${index}`);
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
         name: "Too Many Scopes",
         ownerId: "org_1",
         scopes,
@@ -1020,9 +1145,9 @@ describe("input validation", () => {
 
   test("rejects more than 20 tags", async () => {
     const t = setup();
-    const tags = Array.from({ length: 21 }, (_, i) => `tag${i}`);
+    const tags = Array.from({ length: 21 }, (_, index) => `tag${index}`);
     await expect(
-      t.mutation(api.example.createKey, {
+      t.mutation(api.mutations.createKey, {
         name: "Too Many Tags",
         ownerId: "org_1",
         tags,
@@ -1036,30 +1161,30 @@ describe("input validation", () => {
 describe("gracePeriodMs bounds", () => {
   test("rejects gracePeriodMs below minimum (60s)", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Grace Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.rotateKey, {
+      t.mutation(api.mutations.rotateKey, {
+        gracePeriodMs: 59_999,
         keyId: created.keyId,
         ownerId: "org_1",
-        gracePeriodMs: 59999,
       }),
     ).rejects.toThrow("gracePeriodMs must be between");
   });
 
   test("rejects gracePeriodMs above maximum (30 days)", async () => {
     const t = setup();
-    const created = await t.mutation(api.example.createKey, {
+    const created = await t.mutation(api.mutations.createKey, {
       name: "Grace Test",
       ownerId: "org_1",
     });
     await expect(
-      t.mutation(api.example.rotateKey, {
+      t.mutation(api.mutations.rotateKey, {
+        gracePeriodMs: 30 * 24 * 60 * 60 * 1000 + 1,
         keyId: created.keyId,
         ownerId: "org_1",
-        gracePeriodMs: 30 * 24 * 60 * 60 * 1000 + 1,
       }),
     ).rejects.toThrow("gracePeriodMs must be between");
   });

@@ -1,18 +1,19 @@
-import { expect, test, describe } from "vitest";
+import { describe, expect, test } from "vitest";
+
 import {
-  parseKeyString,
-  timingSafeEqual,
-  sha256Hex,
-  validateTag,
-  validateTags,
-  validateEnv,
-  validateKeyPrefix,
-  validateSizeLimits,
   KEY_PREFIX_SEPARATOR,
   MAX_METADATA_SIZE,
   MAX_SCOPES,
   MAX_STRING_LENGTH,
   MAX_TAGS,
+  parseKeyString,
+  sha256Hex,
+  timingSafeEqual,
+  validateEnvironment,
+  validateKeyPrefix,
+  validateSizeLimits,
+  validateTag,
+  validateTags,
 } from "./shared.js";
 
 describe("parseKeyString", () => {
@@ -47,7 +48,9 @@ describe("parseKeyString", () => {
   });
 
   test("rejects bad type", () => {
-    const result = parseKeyString("pre_badtype_live_12345678_" + "a".repeat(64));
+    const result = parseKeyString(
+      "pre_badtype_live_12345678_" + "a".repeat(64),
+    );
     expect(result.valid).toBe(false);
   });
 
@@ -100,60 +103,86 @@ describe("sha256Hex", () => {
 
 describe("validateTag", () => {
   test("accepts valid tags", () => {
-    expect(() => validateTag("valid")).not.toThrow();
-    expect(() => validateTag("valid-tag")).not.toThrow();
-    expect(() => validateTag("v2")).not.toThrow();
-    expect(() => validateTag("A")).not.toThrow();
+    expect(() => {
+      validateTag("valid");
+    }).not.toThrow();
+    expect(() => {
+      validateTag("valid-tag");
+    }).not.toThrow();
+    expect(() => {
+      validateTag("v2");
+    }).not.toThrow();
+    expect(() => {
+      validateTag("A");
+    }).not.toThrow();
   });
 
   test("rejects tags starting with hyphen", () => {
-    expect(() => validateTag("-invalid")).toThrow("Invalid tag");
+    expect(() => {
+      validateTag("-invalid");
+    }).toThrow("Invalid tag");
   });
 
   test("rejects tags with special chars", () => {
-    expect(() => validateTag("no spaces")).toThrow("Invalid tag");
-    expect(() => validateTag("no.dots")).toThrow("Invalid tag");
+    expect(() => {
+      validateTag("no spaces");
+    }).toThrow("Invalid tag");
+    expect(() => {
+      validateTag("no.dots");
+    }).toThrow("Invalid tag");
   });
 });
 
 describe("validateTags", () => {
   test("validates all tags in array", () => {
-    expect(() => validateTags(["valid", "also-valid"])).not.toThrow();
+    expect(() => {
+      validateTags(["valid", "also-valid"]);
+    }).not.toThrow();
   });
 
   test("throws on first invalid tag", () => {
-    expect(() => validateTags(["valid", "-bad"])).toThrow("Invalid tag");
+    expect(() => {
+      validateTags(["valid", "-bad"]);
+    }).toThrow("Invalid tag");
   });
 });
 
 describe("input size and token validation", () => {
   test("rejects invalid and oversized key prefixes", () => {
-    expect(() => validateKeyPrefix("bad_prefix")).toThrow("Invalid keyPrefix");
-    expect(() => validateKeyPrefix("a".repeat(MAX_STRING_LENGTH + 1))).toThrow(
-      "keyPrefix must be <=",
-    );
+    expect(() => {
+      validateKeyPrefix("bad_prefix");
+    }).toThrow("Invalid keyPrefix");
+    expect(() => {
+      validateKeyPrefix("a".repeat(MAX_STRING_LENGTH + 1));
+    }).toThrow("keyPrefix must be <=");
   });
 
   test("rejects invalid and oversized environments", () => {
-    expect(() => validateEnv("bad_env")).toThrow("Invalid env");
-    expect(() => validateEnv("a".repeat(MAX_STRING_LENGTH + 1))).toThrow(
-      "env must be <=",
-    );
+    expect(() => {
+      validateEnvironment("bad_env");
+    }).toThrow("Invalid env");
+    expect(() => {
+      validateEnvironment("a".repeat(MAX_STRING_LENGTH + 1));
+    }).toThrow("env must be <=");
   });
 
   test("rejects oversized metadata, scopes, tags, and names", () => {
-    expect(() =>
-      validateSizeLimits({ metadata: "x".repeat(MAX_METADATA_SIZE) }),
-    ).toThrow("metadata must be <=");
-    expect(() =>
-      validateSizeLimits({ scopes: Array.from({ length: MAX_SCOPES + 1 }, () => "scope") }),
-    ).toThrow("scopes must have <=");
-    expect(() =>
-      validateSizeLimits({ tags: Array.from({ length: MAX_TAGS + 1 }, () => "tag") }),
-    ).toThrow("tags must have <=");
-    expect(() => validateSizeLimits({ name: "x".repeat(MAX_STRING_LENGTH + 1) })).toThrow(
-      "name must be <=",
-    );
+    expect(() => {
+      validateSizeLimits({ metadata: "x".repeat(MAX_METADATA_SIZE) });
+    }).toThrow("metadata must be <=");
+    expect(() => {
+      validateSizeLimits({
+        scopes: Array.from({ length: MAX_SCOPES + 1 }, () => "scope"),
+      });
+    }).toThrow("scopes must have <=");
+    expect(() => {
+      validateSizeLimits({
+        tags: Array.from({ length: MAX_TAGS + 1 }, () => "tag"),
+      });
+    }).toThrow("tags must have <=");
+    expect(() => {
+      validateSizeLimits({ name: "x".repeat(MAX_STRING_LENGTH + 1) });
+    }).toThrow("name must be <=");
   });
 });
 

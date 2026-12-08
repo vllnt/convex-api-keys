@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Internal: code meets @vllnt/eslint-config 2.4.0 and @vllnt/typescript with no loosening; no API
+  change.
+
 ## [0.4.1] - 2026-12-02
 
 ### Fixed
